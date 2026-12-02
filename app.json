@@ -1,0 +1,96 @@
+{
+  "name": "NUB Userbot",
+  "description": "A powerful, highly modular, and clean Pyrogram based Telegram Userbot.",
+  "logo": "https://raw.githubusercontent.com/nub-coders/nub-userbot/main/userbot.jpg",
+  "keywords": [
+    "telegram",
+    "userbot",
+    "pyrogram",
+    "python",
+    "nub"
+  ],
+  "repository": "https://github.com/nub-coders/nub-userbot",
+  "env": {
+    "API_ID": {
+      "description": "Your Telegram API ID from my.telegram.org",
+      "required": true
+    },
+    "API_HASH": {
+      "description": "Your Telegram API Hash from my.telegram.org",
+      "required": true
+    },
+    "SESSION_STR": {
+      "description": "Your Pyrogram String Session",
+      "required": true
+    },
+    "BOT_TOKEN": {
+      "description": "Optional: A Bot Token from @BotFather (used for inline bot features)",
+      "required": false
+    },
+    "AI_API_KEY": {
+      "description": "Optional: AI gateway API key (needed for AI features: .ask and Word Grid vision)",
+      "required": false
+    },
+    "AI_BASE_URL": {
+      "description": "Base URL of your Anthropic-compatible AI gateway (e.g. https://api.example.com). Required alongside AI_API_KEY for the AI features.",
+      "required": false
+    },
+    "AGENT_MODEL": {
+      "description": "Optional: model used by .ask",
+      "value": "claude-opus-4-8",
+      "required": false
+    },
+    "AGENT_VISION_MODEL": {
+      "description": "Optional: vision-capable model used for Word Grid image extraction",
+      "value": "claude-opus-4-8",
+      "required": false
+    },
+    "AGENT_ALLOW_SHELL": {
+      "description": "Optional: let the AI agent run shell commands. Leave false unless you trust every message you .ask about — replied-to text is included in the prompt, so enabling this turns other people's messages into a path to command execution.",
+      "value": "false",
+      "required": false
+    },
+    "GROUP": {
+      "description": "Your support group username (without @)",
+      "value": "nub_coder_s",
+      "required": false
+    },
+    "CHANNEL": {
+      "description": "Your updates channel username (without @)",
+      "value": "nub_coders",
+      "required": false
+    },
+    "YTUBE_API_KEY": {
+      "description": "Optional: API Key for YTUBE to download YouTube videos",
+      "required": false
+    },
+    "YTUBE_BASE_URL": {
+      "description": "Optional: Base URL for YTUBE API (defaults to https://api.nubcoders.com)",
+      "value": "https://api.nubcoders.com",
+      "required": false
+    },
+    "MONGO_URI": {
+      "description": "Optional: MongoDB connection URI for persistent storage (falls back to in-memory storage if unset)",
+      "required": false
+    },
+    "DB_NAME": {
+      "description": "Optional: MongoDB database name",
+      "value": "userbot",
+      "required": false
+    }
+  },
+  "buildpacks": [
+    {
+      "url": "heroku/python"
+    },
+    {
+      "url": "https://github.com/heroku/heroku-buildpack-activestorage-preview"
+    }
+  ],
+  "formation": {
+    "worker": {
+      "quantity": 1,
+      "size": "eco"
+    }
+  }
+}
