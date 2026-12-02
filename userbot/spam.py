@@ -12,7 +12,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger("spam")
 
-spam_chats = []
+# spam_chats is imported from config
 
 def get_arg(message) -> [None, str]:
     """Extract Text From Commands"""
