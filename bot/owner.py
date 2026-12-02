@@ -12,8 +12,7 @@ from pyrogram.types import (
     Message,
 )
 
-from config import MAX_TAG_DELAY, MIN_TAG_DELAY, OWNER_IDS, USER_TO_TG, clients
-from tools import spam_chats
+from config import MAX_TAG_DELAY, MIN_TAG_DELAY, OWNER_IDS, USER_TO_TG, clients, spam_chats
 from utils.multi_user import (
     OWNER_STATES,
     delete_user_account,
