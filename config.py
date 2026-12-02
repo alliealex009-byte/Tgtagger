@@ -194,3 +194,6 @@ deployer_accounts_col = db["deployer_accounts"] if db is not None else MemoryCol
 
 # Runtime map: bot_user_id -> telegram_account_id
 USER_TO_TG = {}
+
+# Active TagAll chat IDs shared between userbot/spam.py and bot/owner.py
+spam_chats = []
