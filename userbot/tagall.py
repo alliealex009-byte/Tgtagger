@@ -1,15 +1,14 @@
 import asyncio
 import html
 import logging
-from typing import Dict, Set, Tuple
+from typing import Dict, Tuple
 
 from pyrogram import Client, filters
 from pyrogram.enums import ParseMode
-from pyrogram.errors import FloodWait, ChatWriteForbidden, SlowmodeWait
+from pyrogram.errors import ChatWriteForbidden, FloodWait, SlowmodeWait
 from pyrogram.types import Message
 
-from config import TAG_DELAY
-from database.mongo import log_tagall_run
+from database.mongo import get_effective_delay, log_tagall_run
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +17,7 @@ ACTIVE_TAGALL_TASKS: Dict[Tuple[int, int], asyncio.Event] = {}
 
 
 def register_tagall_handlers(app: Client, owner_user_id: int) -> None:
+    # filters.me ensures ONLY the user who owns/added this account can trigger tagging
     @app.on_message(filters.me & filters.group & filters.command(["tagall"], prefixes=["/", "."]))
     async def tagall_handler(client: Client, message: Message) -> None:
         chat_id = message.chat.id
@@ -27,7 +27,6 @@ def register_tagall_handlers(app: Client, owner_user_id: int) -> None:
             await message.reply_text("⚠️ A tagall task is already running in this group. Use `/stoptag` to stop it.")
             return
 
-        # Extract custom text after /tagall or from replied message
         parts = message.text.split(maxsplit=1) if message.text else []
         custom_text = parts[1].strip() if len(parts) > 1 else ""
         if not custom_text and message.reply_to_message and message.reply_to_message.text:
@@ -40,7 +39,8 @@ def register_tagall_handlers(app: Client, owner_user_id: int) -> None:
         stop_event = asyncio.Event()
         ACTIVE_TAGALL_TASKS[task_key] = stop_event
 
-        # Delete the trigger command message if possible
+        delay_seconds = await get_effective_delay(owner_user_id)
+
         try:
             await message.delete()
         except Exception:
@@ -56,7 +56,7 @@ def register_tagall_handlers(app: Client, owner_user_id: int) -> None:
                     break
 
                 user = member.user
-                if not user or user.is_bot or user.is_deleted:
+                if not user or user.is_bot or user.is_deleted or user.is_self:
                     continue
 
                 display_name = html.escape(user.first_name or "User")
@@ -89,7 +89,7 @@ def register_tagall_handlers(app: Client, owner_user_id: int) -> None:
                         break
 
                 if not stop_event.is_set():
-                    await asyncio.sleep(TAG_DELAY)
+                    await asyncio.sleep(delay_seconds)
 
         finally:
             ACTIVE_TAGALL_TASKS.pop(task_key, None)
