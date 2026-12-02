@@ -4,6 +4,7 @@ import logging
 from pyrogram import Client, idle
 
 from bot.handlers import register_bot_handlers
+from bot.owner import register_owner_handlers
 from config import API_HASH, API_ID, BOT_TOKEN
 from database.mongo import init_db
 from userbot.manager import UserbotManager
@@ -28,6 +29,7 @@ async def main() -> None:
         bot_token=BOT_TOKEN,
         in_memory=True,
     )
+    register_owner_handlers(bot, manager)
     register_bot_handlers(bot, manager)
 
     await bot.start()
