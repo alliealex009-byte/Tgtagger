@@ -1,0 +1,14 @@
+# sudo cp deploy/nub-userbot.service /etc/systemd/system/ && sudo systemctl enable --now nub-userbot
+[Unit]
+Description=Nub Userbot
+After=network-online.target
+
+[Service]
+WorkingDirectory=/root/userbot
+ExecStart=/root/userbot/venv/bin/python3 main.py
+Restart=always
+RestartSec=5
+User=root
+
+[Install]
+WantedBy=multi-user.target
