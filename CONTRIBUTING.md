@@ -89,7 +89,7 @@ custom commands — you don't need to modify the core repo.
 
 ## Need Help?
 
-- Join the Telegram group: https://t.me/nub_coder_s
+- Join the Telegram group: https://t.me/nub_coder_s  |  More bots: https://t.me/thebotcore
 - Open an issue with your question
 - Check existing issues and PRs first
 

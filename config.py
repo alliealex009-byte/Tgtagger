@@ -151,7 +151,7 @@ from pyrogram import Client, filters
 from convopyro import Conversation
 
 # Optional: Your support group username (without @)
-GROUP = os.getenv('GROUP', 'nub_coder_s')
+GROUP = os.getenv('GROUP', 'nub_coder_s').lstrip('@')
 
 # Optional: Your updates channel username (without @)
 CHANNEL = os.getenv('CHANNEL', 'nub_coders')
