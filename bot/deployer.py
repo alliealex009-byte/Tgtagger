@@ -1,5 +1,7 @@
+import asyncio
 import html
 import logging
+import time
 
 from pyrogram import Client, filters
 from pyrogram.enums import ButtonStyle, ParseMode
@@ -9,6 +11,7 @@ from pyrogram.errors import (
     PasswordHashInvalid,
     PhoneCodeExpired,
     PhoneCodeInvalid,
+    FloodWait,
     PhoneNumberInvalid,
     SessionPasswordNeeded,
 )
@@ -34,14 +37,46 @@ from utils.multi_user import (
 
 logger = logging.getLogger("userbot.deployer")
 
+LOGIN_TTL = 600  # seconds a pending OTP/2FA login stays valid
+_LOCKS: dict = {}
+
+
+def _lock(user_id: int) -> asyncio.Lock:
+    return _LOCKS.setdefault(user_id, asyncio.Lock())
+
+
+async def _ensure_connected(temp_client: Client) -> None:
+    """Re-open the MTProto connection of a pending-login client if it dropped.
+
+    The temp client is created with connect() (not start()), so nothing keeps it
+    alive while the user is typing the OTP / 2FA password. If the link drops in
+    that window every call fails with "Client has not been started yet". The
+    auth key lives in the client's in-memory storage, so simply connecting again
+    resumes the same login attempt.
+    """
+    if temp_client.is_connected:
+        return
+    try:
+        await temp_client.connect()
+    except ConnectionError:
+        # already connected by a concurrent task
+        if not temp_client.is_connected:
+            raise
+
+
+async def _safe_disconnect(temp_client) -> None:
+    try:
+        if temp_client is not None and temp_client.is_connected:
+            await temp_client.disconnect()
+    except Exception:
+        pass
+
+
 
 async def _cleanup_login_state(user_id: int) -> None:
     state = LOGIN_STATES.pop(user_id, None)
     if state and state.get("client"):
-        try:
-            await state["client"].disconnect()
-        except Exception:
-            pass
+        await _safe_disconnect(state["client"])
 
 
 @Client.on_message(filters.private & filters.command("login"))
@@ -235,6 +270,7 @@ async def deployer_text_handler(client: Client, message: Message) -> None:
             state["phone"] = phone
             state["phone_code_hash"] = sent_code.phone_code_hash
             state["step"] = "awaiting_otp"
+            state["ts"] = time.time()
             await status_msg.edit_text(
                 "📩 <b>OTP Sent!</b>\n\n"
                 "Enter the OTP you received.\n"
@@ -242,62 +278,90 @@ async def deployer_text_handler(client: Client, message: Message) -> None:
                 parse_mode=ParseMode.HTML,
             )
         except PhoneNumberInvalid:
-            await temp_client.disconnect()
+            await _safe_disconnect(temp_client)
             await status_msg.edit_text(
                 "❌ Invalid phone number. Include country code (e.g. <code>+919876543210</code>).",
                 parse_mode=ParseMode.HTML,
             )
         except ApiIdInvalid:
-            await temp_client.disconnect()
+            await _safe_disconnect(temp_client)
             await _cleanup_login_state(user_id)
             await status_msg.edit_text("❌ Server API_ID/API_HASH configuration is invalid.")
+        except FloodWait as e:
+            await _safe_disconnect(temp_client)
+            await _cleanup_login_state(user_id)
+            await status_msg.edit_text(f"⏳ Too many attempts. Try again in <b>{e.value}s</b>.", parse_mode=ParseMode.HTML)
         except Exception as e:
             logger.error(f"Send code error for {user_id}: {e}")
-            await temp_client.disconnect()
+            await _safe_disconnect(temp_client)
             await status_msg.edit_text(f"❌ Failed to send OTP: <code>{html.escape(str(e))}</code>", parse_mode=ParseMode.HTML)
 
-    elif step == "awaiting_otp":
-        otp = text.replace(" ", "").replace("-", "")
-        temp_client: Client = state["client"]
-        phone: str = state["phone"]
-        phone_code_hash: str = state["phone_code_hash"]
-
-        status_msg = await message.reply_text("⏳ Verifying OTP...")
-        try:
-            await temp_client.sign_in(phone, phone_code_hash, otp)
-            await _finalize_otp_login(user_id, temp_client, status_msg)
-        except SessionPasswordNeeded:
-            state["step"] = "awaiting_2fa"
-            await status_msg.edit_text(
-                "🔐 <b>2FA Password Required</b>\n\n"
-                "Your account has Two-Step Verification enabled. Please enter your 2FA password:",
-                parse_mode=ParseMode.HTML,
-            )
-        except PhoneCodeInvalid:
-            await status_msg.edit_text("❌ Invalid OTP. Please try again or <code>/cancel</code>.", parse_mode=ParseMode.HTML)
-        except PhoneCodeExpired:
-            await _cleanup_login_state(user_id)
-            await status_msg.edit_text("❌ OTP expired. Please restart login with <code>/login</code>.", parse_mode=ParseMode.HTML)
-        except BadRequest as e:
-            await status_msg.edit_text(f"❌ Verification failed: <code>{html.escape(str(e))}</code>", parse_mode=ParseMode.HTML)
-
-    elif step == "awaiting_2fa":
-        password = text
-        temp_client = state["client"]
-        status_msg = await message.reply_text("⏳ Verifying 2FA password...")
-        try:
-            await temp_client.check_password(password)
-            await _finalize_otp_login(user_id, temp_client, status_msg)
-        except PasswordHashInvalid:
-            await status_msg.edit_text("❌ Incorrect 2FA password. Please try again or <code>/cancel</code>.", parse_mode=ParseMode.HTML)
-        except Exception as e:
-            await status_msg.edit_text(f"❌ 2FA verification failed: <code>{html.escape(str(e))}</code>", parse_mode=ParseMode.HTML)
+    elif step in ("awaiting_otp", "awaiting_2fa"):
+        async with _lock(user_id):
+            await _handle_code_or_password(user_id, state, step, text, message)
 
 
-async def _finalize_otp_login(user_id: int, temp_client: Client, status_msg: Message) -> None:
+async def _handle_code_or_password(user_id: int, state: dict, step: str, text: str, message: Message) -> None:
+    temp_client: Client = state["client"]
+
+    if time.time() - state.get("ts", 0) > LOGIN_TTL:
+        await _cleanup_login_state(user_id)
+        await message.reply_text("⌛ Login session expired. Send /login to start again.")
+        return
+
+    status_msg = await message.reply_text("⏳ Verifying OTP..." if step == "awaiting_otp" else "⏳ Verifying 2FA password...")
+    try:
+        await _ensure_connected(temp_client)
+
+        if step == "awaiting_otp":
+            otp = text.replace(" ", "").replace("-", "")
+            try:
+                signed = await temp_client.sign_in(state["phone"], state["phone_code_hash"], otp)
+            except SessionPasswordNeeded:
+                state["step"] = "awaiting_2fa"
+                state["ts"] = time.time()
+                await status_msg.edit_text(
+                    "🔐 <b>2FA Password Required</b>\n\n"
+                    "Your account has Two-Step Verification enabled. Please enter your 2FA password:",
+                    parse_mode=ParseMode.HTML,
+                )
+                return
+        else:
+            signed = await temp_client.check_password(text)
+
+        await _finalize_otp_login(user_id, temp_client, signed, status_msg)
+
+    except PhoneCodeInvalid:
+        await status_msg.edit_text("❌ Invalid OTP. Please try again or <code>/cancel</code>.", parse_mode=ParseMode.HTML)
+    except PhoneCodeExpired:
+        await _cleanup_login_state(user_id)
+        await status_msg.edit_text("❌ OTP expired. Please restart login with <code>/login</code>.", parse_mode=ParseMode.HTML)
+    except PasswordHashInvalid:
+        await status_msg.edit_text("❌ Incorrect 2FA password. Please try again or <code>/cancel</code>.", parse_mode=ParseMode.HTML)
+    except FloodWait as e:
+        await status_msg.edit_text(f"⏳ Too many attempts. Wait <b>{e.value}s</b> and try again.", parse_mode=ParseMode.HTML)
+    except ConnectionError:
+        await _cleanup_login_state(user_id)
+        await status_msg.edit_text(
+            "⚠️ Connection to Telegram was lost during login.\n"
+            "Please send /login and start again.",
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception as e:
+        logger.exception(f"Login verification failed for {user_id}")
+        await status_msg.edit_text(
+            f"❌ Verification failed: <code>{html.escape(str(e))}</code>\nTry again or send /cancel.",
+            parse_mode=ParseMode.HTML,
+        )
+
+
+async def _finalize_otp_login(user_id: int, temp_client: Client, signed, status_msg: Message) -> None:
+    # sign_in() returns User on success, or TermsOfService / False in odd cases.
+    me = signed if getattr(signed, "id", None) else None
     session_string = await temp_client.export_session_string()
-    me = temp_client.me
-    await temp_client.disconnect()
+    if me is None:
+        me = await temp_client.get_me()
+    await _safe_disconnect(temp_client)
 
     save_user_account(
         user_id=user_id,
@@ -317,7 +381,7 @@ async def _finalize_otp_login(user_id: int, temp_client: Client, status_msg: Mes
             parse_mode=ParseMode.HTML,
         )
     else:
-        await status_msg.edit_text("⚠️ Logged in, but failed to start userbot.")
+        await status_msg.edit_text("⚠️ Logged in, but failed to start userbot. Check server logs.")
 
 
 async def _apply_user_delay(user_id: int, raw_value: str, message: Message) -> None:

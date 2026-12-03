@@ -48,9 +48,12 @@ from utils.custom_emojis import (
 logger = logging.getLogger("userbot")
 
 
-brief_explanation = f"""<h1>{Msg.EMOJI_ROCKET} NUB USERBOT</h1>
+MORE_BOTS_URL = os.getenv("MORE_BOTS_URL", "https://t.me/thebotcore")
 
-<p><b>Ultimate Telegram Automation &amp; Multi-tool System</b></p>
+
+brief_explanation = f"""<b>{Msg.EMOJI_ROCKET} NUB USERBOT</b>
+
+<b>Ultimate Telegram Automation &amp; Multi-tool System</b>
 
 <table border="1">
 <tr><th>Feature</th><th>Description</th></tr>
@@ -61,15 +64,11 @@ brief_explanation = f"""<h1>{Msg.EMOJI_ROCKET} NUB USERBOT</h1>
 <tr><td>{Msg.EMOJI_GEAR} AI &amp; Tools</td><td>Agentic AI search, anti-spam, auto-reactions &amp; custom prefixes</td></tr>
 </table>
 
-<details>
-<summary>⚡ Quick Navigation Guide</summary>
-
-<p><code>/commands</code> — Browse all commands by category</p>
-<p><code>/settings</code> — Customize preferences &amp; toggle modes</p>
-<p><code>/status</code> — Inspect live bot metrics &amp; session status</p>
-<p><code>/ping</code> — Test server latency &amp; system health</p>
-
-</details>
+<blockquote expandable>⚡ <b>Quick Navigation Guide</b>
+<code>/commands</code> — Browse all commands by category
+<code>/settings</code> — Customize preferences &amp; toggle modes
+<code>/status</code> — Inspect live bot metrics &amp; session status
+<code>/ping</code> — Test server latency &amp; system health</blockquote>
 
 <blockquote>
 {Msg.EMOJI_STAR} Community: @{GROUP} | {Msg.EMOJI_ROCKET} Updates: @{CHANNEL}
@@ -90,7 +89,7 @@ def build_settings_ui(user_data: dict):
 
     # --- message with native HTML table ---
     text = (
-        f"<h1>{Msg.EMOJI_GEAR} Userbot Settings</h1>\n\n"
+        f"<b>{Msg.EMOJI_GEAR} Userbot Settings</b>\n\n"
         f'<table border="1">\n'
         f'<tr><th>Setting</th><th>Status</th></tr>\n'
         f'<tr><td>DM Welcome</td><td>{ON if spam_control else OFF}</td></tr>\n'
@@ -165,56 +164,58 @@ def build_settings_ui(user_data: dict):
     return text, InlineKeyboardMarkup(buttons)
 
 
-def _commands_keyboard():
-    """Build the category-picker keyboard used by /commands and the Back button."""
-    keyboard_rows, row = [], []
-    for category in categories.keys():
-        row.append(
-            InlineKeyboardButton(
-                str(category),
-                callback_data=f'category_{category}',
-                style=ButtonStyle.PRIMARY,
-            )
-        )
+CAT_PER_PAGE = 10   # category buttons per page (2 columns x 5 rows)
+CMD_PER_PAGE = 8    # commands shown per category page
+
+
+def _cat_names() -> list:
+    return [str(c) for c in categories.keys()]
+
+
+def _commands_keyboard(page: int = 0):
+    """Paginated category picker used by /commands and the Back button."""
+    names = _cat_names()
+    if not names:
+        return None
+    pages = max(1, -(-len(names) // CAT_PER_PAGE))
+    page = max(0, min(page, pages - 1))
+    chunk = names[page * CAT_PER_PAGE:(page + 1) * CAT_PER_PAGE]
+    rows, row = [], []
+    for i, name in enumerate(chunk, start=page * CAT_PER_PAGE):
+        row.append(InlineKeyboardButton(name, callback_data=f"cat|{i}|0", style=ButtonStyle.PRIMARY))
         if len(row) == 2:
-            keyboard_rows.append(row)
+            rows.append(row)
             row = []
     if row:
-        keyboard_rows.append(row)
-    return InlineKeyboardMarkup(keyboard_rows) if keyboard_rows else None
-
-
-# ─────────────────────────── /start ────────────────────────────────────────
-def _build_start_keyboard(user_id: int) -> InlineKeyboardMarkup:
-    owner_handle = BOT_OWNER.lstrip("@")
-    rows = [
-        [InlineKeyboardButton("📱 Login Userbot (OTP + 2FA)", callback_data="login_otp", style=ButtonStyle.SUCCESS)],
-        [InlineKeyboardButton("🔑 Login via Pyrogram Session", callback_data="login_session", style=ButtonStyle.PRIMARY)],
-        [
-            InlineKeyboardButton("📚 Commands", callback_data="open_commands"),
-            InlineKeyboardButton("⚙️ Settings", callback_data="open_settings"),
-        ],
-        [
-            InlineKeyboardButton("⚡️ Ping", callback_data="open_ping"),
-            InlineKeyboardButton(f"👑 Owner ({BOT_OWNER})", url=f"https://t.me/{owner_handle}"),
-        ],
-    ]
-    if can_user_set_delay(user_id):
-        rows.insert(2, [InlineKeyboardButton("⏱️ Set My TagAll Delay (5-60s)", callback_data="user_set_delay", style=ButtonStyle.PRIMARY)])
-    if is_deployer_owner(user_id):
-        rows.append([InlineKeyboardButton("🛡️ Owner Panel", callback_data="owner_panel", style=ButtonStyle.DANGER)])
+        rows.append(row)
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("« Prev", callback_data=f"catlist|{page - 1}", style=ButtonStyle.PRIMARY))
+    nav.append(InlineKeyboardButton(f"{page + 1}/{pages}", callback_data="noop"))
+    if page < pages - 1:
+        nav.append(InlineKeyboardButton("Next »", callback_data=f"catlist|{page + 1}", style=ButtonStyle.PRIMARY))
+    rows.append(nav)
+    rows.append([InlineKeyboardButton("🏠 Home Dashboard", callback_data="home", style=ButtonStyle.SUCCESS)])
     return InlineKeyboardMarkup(rows)
 
 
-@Client.on_message(filters.command("start") & filters.private)
-async def start_handler(client, message: Message):
-    user = message.from_user
-    upsert_bot_user(user.id, user.first_name or "User", user.username)
+def _browser_text(page: int = 0) -> str:
+    names = _cat_names()
+    pages = max(1, -(-len(names) // CAT_PER_PAGE))
+    return (
+        f"{Msg.EMOJI_PIN} <b>COMMAND CATEGORIES</b>\n"
+        f"<blockquote>Select a category to explore its commands and usages.\n"
+        f"📂 <b>{len(names)}</b> categories • page <b>{min(page, pages - 1) + 1}/{pages}</b></blockquote>"
+    )
+
+
+# ─────────────────────────── /start ────────────────────────────────────────
+def _welcome_text(user) -> str:
     delay = get_effective_delay(user.id)
     delay_str = int(delay) if float(delay).is_integer() else delay
     uname = html_esc(user.first_name or "there")
 
-    welcome_caption = (
+    return (
         f"🚀 <b>USERBOT DEPLOYER</b>\n"
         f"⚡️ <i>Ultimate Telegram Automation &amp; TagAll Engine</i> — Welcome, <b>{uname}</b>!\n\n"
         f"<blockquote expandable>"
@@ -235,10 +236,42 @@ async def start_handler(client, message: Message):
         f"🛡 <b>Support &amp; Service Guarantees</b>\n"
         f"• <b>Multi-User Isolated:</b> Many users can connect their own accounts independently\n"
         f"• <b>Strict Privacy:</b> Only <b>your</b> logged-in account can trigger commands on it\n"
-        f"• <b>Bot Owner:</b> {html_esc(BOT_OWNER)} | <b>Community:</b> @{GROUP}"
+        f"• <b>Bot Owner:</b> {html_esc(BOT_OWNER)} | <b>Community:</b> @{GROUP} | <a href=\"{MORE_BOTS_URL}\">TheBotCore</a>"
         f"</blockquote>\n"
         f"Select an option below to get started:"
     )
+
+
+def _build_start_keyboard(user_id: int) -> InlineKeyboardMarkup:
+    owner_handle = BOT_OWNER.lstrip("@")
+    rows = [
+        [InlineKeyboardButton("📱 Login Userbot (Instant)", callback_data="login_otp", style=ButtonStyle.SUCCESS)],
+        [InlineKeyboardButton("🔑 Login via Session String", callback_data="login_session", style=ButtonStyle.PRIMARY)],
+        [
+            InlineKeyboardButton("📚 Explore Commands", callback_data="open_commands", style=ButtonStyle.PRIMARY),
+            InlineKeyboardButton("⚙️ Settings", callback_data="open_settings"),
+        ],
+        [
+            InlineKeyboardButton("⚡️ Latency Test", callback_data="open_ping"),
+            InlineKeyboardButton(f"👑 Owner ({BOT_OWNER})", url=f"https://t.me/{owner_handle}"),
+        ],
+        [
+            InlineKeyboardButton("💬 Community", url=f"https://t.me/{GROUP}"),
+            InlineKeyboardButton("🤖 More Bots", url=MORE_BOTS_URL),
+        ],
+    ]
+    if can_user_set_delay(user_id):
+        rows.insert(2, [InlineKeyboardButton("⏱️ Set My TagAll Delay (5-60s)", callback_data="user_set_delay", style=ButtonStyle.PRIMARY)])
+    if is_deployer_owner(user_id):
+        rows.append([InlineKeyboardButton("🛡️ Owner Panel", callback_data="owner_panel", style=ButtonStyle.DANGER)])
+    return InlineKeyboardMarkup(rows)
+
+
+@Client.on_message(filters.command("start") & filters.private)
+async def start_handler(client, message: Message):
+    user = message.from_user
+    upsert_bot_user(user.id, user.first_name or "User", user.username)
+    welcome_caption = _welcome_text(user)
 
     kb = _build_start_keyboard(user.id)
     photo_path = WELCOME_IMAGE if (WELCOME_IMAGE and os.path.exists(WELCOME_IMAGE)) else "userbot.jpg"
@@ -326,68 +359,103 @@ async def ping_command(client, message: Message):
 async def commands_handler(client, message: Message):
     markup = _commands_keyboard()
     if markup is None:
-        await message.reply(
-            f"<h1>{Msg.EMOJI_PIN} Categories Unavailable</h1><p>No categories are currently loaded.</p>",
-            parse_mode=ParseMode.HTML,
-        )
+        await message.reply("📌 <b>Categories Unavailable</b>\nNo categories are currently loaded.", parse_mode=ParseMode.HTML)
         return
-    await message.reply(
-        f"<h1>{Msg.EMOJI_PIN} Command Browser</h1>\n\n"
-        f"<p>Select a category below to explore its available commands and usages:</p>",
-        reply_markup=markup,
-        parse_mode=ParseMode.HTML,
-    )
+    await message.reply(_browser_text(0), reply_markup=markup, parse_mode=ParseMode.HTML)
 
 
-@Client.on_callback_query(filters.regex(r'^category_'))
-async def category_handler(client, callback_query: CallbackQuery):
-    # Join back since category names may contain '_'
-    category = '_'.join(callback_query.data.split('_')[1:])
-
-    category_commands = categories.get(category, [])
-    if category_commands:
-        items = []
-        for cmd in category_commands:
-            raw = commands.get(cmd, 'Description not available')
-            desc, usage, example, note, warning, flags = parse_help_entry(raw)
-            clean_cmd = str(cmd).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            clean_desc = str(desc).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            clean_usage = str(usage).replace("[prefix]", ".").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") if usage else f".{clean_cmd}"
-            items.append(
-                f"<details>\n"
-                f"<summary><b>{clean_cmd}</b> — {clean_desc}</summary>\n\n"
-                f"<p><b>Usage:</b> <code>{clean_usage}</code></p>\n"
-                f"</details>"
-            )
-        category_description = "\n".join(items)
-    else:
-        category_description = "<p><i>No commands in this category yet.</i></p>"
-
-    prefix_list = ", ".join(f"<code>{p}</code>" for p in HARDCODED_PREFIXES)
-    prefix_info = f"<blockquote><b>Available Prefixes:</b> {prefix_list}</blockquote>"
-
-    text = f"<h1>{Msg.EMOJI_ROCKET} {category} Commands</h1>\n\n{category_description}\n\n{prefix_info}"
-    keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("« Back to Categories", callback_data='back', style=ButtonStyle.PRIMARY, icon_custom_emoji_id=ICON_BACK)]
-    ])
-    await callback_query.edit_message_text(text, reply_markup=keyboard, parse_mode=ParseMode.HTML)
+async def _safe_edit(query: CallbackQuery, text: str, markup) -> None:
+    try:
+        await query.edit_message_text(text, reply_markup=markup, parse_mode=ParseMode.HTML)
+    except Exception as e:
+        # MESSAGE_NOT_MODIFIED on repeated taps is harmless; photo captions need edit_caption
+        if "MESSAGE_NOT_MODIFIED" in str(e):
+            return
+        try:
+            await query.edit_message_caption(text, reply_markup=markup, parse_mode=ParseMode.HTML)
+        except Exception as e2:
+            if "MESSAGE_NOT_MODIFIED" not in str(e2):
+                logger.error(f"[BOT] edit failed: {e2}")
 
 
-@Client.on_callback_query(filters.regex(r'^back$'))
-async def back_handler(client, callback_query: CallbackQuery):
-    markup = _commands_keyboard()
+@Client.on_callback_query(filters.regex(r"^noop$"))
+async def noop_handler(client, query: CallbackQuery):
+    await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^catlist\|\d+$"))
+async def catlist_handler(client, query: CallbackQuery):
+    page = int(query.data.split("|")[1])
+    markup = _commands_keyboard(page)
     if markup is None:
-        await callback_query.edit_message_text(
-            f"<h1>{Msg.EMOJI_PIN} Categories Unavailable</h1><p>No categories are currently loaded.</p>",
-            parse_mode=ParseMode.HTML,
-        )
+        await query.answer("No categories loaded.", show_alert=True)
         return
-    await callback_query.edit_message_text(
-        f"<h1>{Msg.EMOJI_PIN} Command Browser</h1>\n\n"
-        f"<p>Select a category below to explore its available commands and usages:</p>",
-        reply_markup=markup,
-        parse_mode=ParseMode.HTML,
+    await _safe_edit(query, _browser_text(page), markup)
+    await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^cat\|\d+\|\d+$"))
+async def category_handler(client, query: CallbackQuery):
+    _, idx, page = query.data.split("|")
+    idx, page = int(idx), int(page)
+    names = _cat_names()
+    if idx >= len(names):
+        await query.answer("Category not found.", show_alert=True)
+        return
+    category = names[idx]
+    cmds = list(categories.get(category, []))
+    pages = max(1, -(-len(cmds) // CMD_PER_PAGE))
+    page = max(0, min(page, pages - 1))
+
+    if cmds:
+        blocks = []
+        for cmd in cmds[page * CMD_PER_PAGE:(page + 1) * CMD_PER_PAGE]:
+            raw = commands.get(cmd, "Description not available")
+            desc, usage, *_ = parse_help_entry(raw)
+            usage = (usage or f"[prefix]{cmd}").replace("[prefix]", ".")
+            blocks.append(
+                f"<blockquote expandable>▸ <b>{html_esc(cmd)}</b> — {html_esc(desc)}\n"
+                f"<b>Usage:</b> <code>{html_esc(usage)}</code></blockquote>"
+            )
+        body = "\n".join(blocks)
+    else:
+        body = "<i>No commands in this category yet.</i>"
+
+    prefixes = ", ".join(f"<code>{html_esc(p)}</code>" for p in HARDCODED_PREFIXES)
+    text = (
+        f"{Msg.EMOJI_ROCKET} <b>{html_esc(category).upper()} COMMANDS</b>\n"
+        f"<i>Available commands ({page + 1}/{pages}) • tap a block to expand</i>\n\n"
+        f"{body}\n\n<b>Prefixes:</b> {prefixes}"
     )
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("« Prev", callback_data=f"cat|{idx}|{page - 1}", style=ButtonStyle.PRIMARY))
+    if page < pages - 1:
+        nav.append(InlineKeyboardButton("Next »", callback_data=f"cat|{idx}|{page + 1}", style=ButtonStyle.PRIMARY))
+    rows = [nav] if nav else []
+    rows.append([
+        InlineKeyboardButton("« Categories", callback_data=f"catlist|{idx // CAT_PER_PAGE}", style=ButtonStyle.PRIMARY),
+        InlineKeyboardButton("🏠 Home Dashboard", callback_data="home", style=ButtonStyle.SUCCESS),
+    ])
+    await _safe_edit(query, text, InlineKeyboardMarkup(rows))
+    await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^back$"))
+async def back_handler(client, query: CallbackQuery):
+    await catlist_handler(client, _with_data(query, "catlist|0"))
+
+
+def _with_data(query: CallbackQuery, data: str) -> CallbackQuery:
+    query.data = data
+    return query
+
+
+@Client.on_callback_query(filters.regex(r"^home$"))
+async def home_handler(client, query: CallbackQuery):
+    user = query.from_user
+    await _safe_edit(query, _welcome_text(user), _build_start_keyboard(user.id))
+    await query.answer()
 
 
 # ─────────────────────────── /settings ─────────────────────────────────────
@@ -441,8 +509,8 @@ async def save_settings(client, callback_query: CallbackQuery):
     music_control = "Enabled" if user_data.get('music', False) else "Disabled"
 
     success_html = (
-        f"<h1>{Msg.EMOJI_SUCCESS} Settings Saved</h1>\n\n"
-        f"<p>Your preferences have been successfully updated and applied:</p>\n\n"
+        f"<b>{Msg.EMOJI_SUCCESS} Settings Saved</b>\n\n"
+        f"Your preferences have been successfully updated and applied:\n\n"
         f'<table border="1">\n'
         f'<tr><th>Setting</th><th>Status</th></tr>\n'
         f'<tr><td>DM Welcome</td><td>{spam_control}</td></tr>\n'
@@ -493,7 +561,7 @@ async def status_handler(client, message: Message):
     music = "✅ Enabled" if app_data.get('music', False) else "❌ Disabled"
 
     status_message = (
-        f"<h1>{Msg.EMOJI_CROWN} User Status</h1>\n\n"
+        f"<b>{Msg.EMOJI_CROWN} User Status</b>\n\n"
         f'<table border="1">\n'
         f'<tr><th>User Attribute</th><th>Value</th></tr>\n'
         f'<tr><td>Name</td><td>{user_name}</td></tr>\n'
@@ -561,7 +629,7 @@ async def inline_query_handler(client, query: InlineQuery):
             chat = await userbot.get_chat(chat_id)
             members_count = await userbot.get_chat_members_count(chat_id)
             banall_message = (
-                f"<h1>⚠️ Confirm Ban All Users</h1>\n\n"
+                f"<b>⚠️ Confirm Ban All Users</b>\n\n"
                 f'<table border="1">\n'
                 f'<tr><th>Target Group</th><td>{html_esc(chat.title)}</td></tr>\n'
                 f'<tr><th>Total Members</th><td>{members_count}</td></tr>\n'
@@ -595,7 +663,7 @@ async def inline_query_handler(client, query: InlineQuery):
     username = f"@{info.username}" if info.username else "No username"
     connected = clients.get(user_id) is not None
     status_message = (
-        f"<h1>{Msg.EMOJI_STAR} NUB Userbot</h1>\n\n"
+        f"<b>{Msg.EMOJI_STAR} NUB Userbot</b>\n\n"
         f'<table border="1">\n'
         f'<tr><th>User</th><td>{name}</td></tr>\n'
         f'<tr><th>Username</th><td>{username}</td></tr>\n'
@@ -624,14 +692,14 @@ async def banall_callback_handler(client, callback_query: CallbackQuery):
 
     if action != "confirm":
         return await callback_query.edit_message_text(
-            f"<h1>❌ Action Cancelled</h1><p>The ban-all operation has been safely aborted.</p>",
+            f"<b>❌ Action Cancelled</b>The ban-all operation has been safely aborted.",
             parse_mode=ParseMode.HTML,
         )
 
     userbot = clients.get(sender)
     if not userbot:
         return await callback_query.edit_message_text(
-            f"<h1>❌ Userbot Unavailable</h1><p>Your userbot is not currently connected. Use <code>/restart</code> to reconnect.</p>",
+            f"<b>❌ Userbot Unavailable</b>Your userbot is not currently connected. Use <code>/restart</code> to reconnect.",
             parse_mode=ParseMode.HTML,
         )
 
@@ -648,7 +716,7 @@ async def banall_callback_handler(client, callback_query: CallbackQuery):
                     if banned_count % 10 == 0:
                         try:
                             await callback_query.edit_message_text(
-                                f"<h1>🔨 Banning in Progress</h1>\n\n"
+                                f"<b>🔨 Banning in Progress</b>\n\n"
                                 f'<table border="1">\n'
                                 f'<tr><th>Group</th><td>{html_esc(chat.title)}</td></tr>\n'
                                 f'<tr><th>Banned</th><td>{banned_count} / {total_users}</td></tr>\n'
@@ -661,7 +729,7 @@ async def banall_callback_handler(client, callback_query: CallbackQuery):
                 continue
         rate = (banned_count / total_users * 100) if total_users else 0
         await callback_query.edit_message_text(
-            f"<h1>✅ Ban All Completed</h1>\n\n"
+            f"<b>✅ Ban All Completed</b>\n\n"
             f'<table border="1">\n'
             f'<tr><th>Group</th><td>{html_esc(chat.title)}</td></tr>\n'
             f'<tr><th>Total Members</th><td>{total_users}</td></tr>\n'
@@ -672,7 +740,7 @@ async def banall_callback_handler(client, callback_query: CallbackQuery):
         )
     except Exception as e:
         await callback_query.edit_message_text(
-            f"<h1>❌ Error</h1><blockquote>{html_esc(e)}</blockquote>",
+            f"<b>❌ Error</b><blockquote>{html_esc(e)}</blockquote>",
             parse_mode=ParseMode.HTML,
         )
 
@@ -695,7 +763,7 @@ async def stop_handler(client, message: Message):
     sender = message.from_user.id
     if not _is_owner(sender):
         return await message.reply(
-            f"<h1>{Msg.EMOJI_LOCK} Access Denied</h1>\n\n"
+            f"<b>{Msg.EMOJI_LOCK} Access Denied</b>\n\n"
             f"<blockquote>This command is restricted to the userbot owner.</blockquote>",
             parse_mode=ParseMode.HTML,
         )
@@ -703,12 +771,12 @@ async def stop_handler(client, message: Message):
     userbot = clients.get(sender)
     if userbot is None:
         return await message.reply(
-            f"<h1>{Msg.EMOJI_INFO} Userbot Already Stopped</h1>\n\n"
+            f"<b>{Msg.EMOJI_INFO} Userbot Already Stopped</b>\n\n"
             f"<blockquote>Use <code>/restart</code> to bring it back online.</blockquote>",
             parse_mode=ParseMode.HTML,
         )
     await message.reply(
-        f"<h1>{Msg.EMOJI_WARNING} Stopping Userbot</h1>\n\n"
+        f"<b>{Msg.EMOJI_WARNING} Stopping Userbot</b>\n\n"
         f"<blockquote>Use <code>/restart</code> to relaunch your session at any time.</blockquote>",
         parse_mode=ParseMode.HTML,
     )
@@ -724,13 +792,13 @@ async def restart_handler(client, message: Message):
     sender = message.from_user.id
     if not _is_owner(sender):
         return await message.reply(
-            f"<h1>{Msg.EMOJI_LOCK} Access Denied</h1>\n\n"
+            f"<b>{Msg.EMOJI_LOCK} Access Denied</b>\n\n"
             f"<blockquote>This command is restricted to the userbot owner.</blockquote>",
             parse_mode=ParseMode.HTML,
         )
 
     await message.reply(
-        f"<h1>{Msg.EMOJI_LOADING} Restarting Process</h1>\n\n"
+        f"<b>{Msg.EMOJI_LOADING} Restarting Process</b>\n\n"
         f"<blockquote>Relaunching userbot instance. Please stand by...</blockquote>",
         parse_mode=ParseMode.HTML,
     )
