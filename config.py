@@ -151,10 +151,10 @@ from pyrogram import Client, filters
 from convopyro import Conversation
 
 # Optional: Your support group username (without @)
-GROUP = os.getenv('GROUP', 'nub_coder_s').lstrip('@')
+GROUP = os.getenv('GROUP', 'DilKeKitaab')
 
 # Optional: Your updates channel username (without @)
-CHANNEL = os.getenv('CHANNEL', 'nub_coders')
+CHANNEL = os.getenv('CHANNEL', 'DilKeKitaab')
 
 # Optional: Get from @BotFather on Telegram (used for inline bot features)
 BOT_TOKEN = os.getenv('BOT_TOKEN', '')
@@ -178,13 +178,13 @@ OWNER_IDS = _parse_owner_ids(os.getenv("OWNER_IDS", ""))
 BOT_OWNER = os.getenv("BOT_OWNER", "@Advik_prakashh").strip()
 WELCOME_IMAGE = os.getenv("WELCOME_IMAGE", "assets/welcome.png").strip()
 
-MIN_TAG_DELAY = float(os.getenv("MIN_TAG_DELAY", "5.0"))
-MAX_TAG_DELAY = float(os.getenv("MAX_TAG_DELAY", "60.0"))
+MIN_TAG_DELAY = float(os.getenv("MIN_TAG_DELAY", "2.0"))
+MAX_TAG_DELAY = float(os.getenv("MAX_TAG_DELAY", "10.0"))
 
 def clamp_delay(value: float) -> float:
     return max(MIN_TAG_DELAY, min(MAX_TAG_DELAY, float(value)))
 
-TAG_DELAY = clamp_delay(float(os.getenv("TAG_DELAY", "5.0")))
+TAG_DELAY = clamp_delay(float(os.getenv("TAG_DELAY", "2.0")))
 ENCRYPTION_KEY = os.getenv("ENCRYPTION_KEY", "").strip()
 
 # Additional collections for multi-user deployer, owner settings & broadcast

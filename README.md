@@ -256,17 +256,3 @@ For issues and support:
 ---
 
 **Note**: This userbot includes advanced features that may require technical knowledge to configure and use effectively. Please read all documentation before deployment.
-
-## 🔄 Updating on your VPS
-
-Push your changes to GitHub, then on the VPS run:
-
-```bash
-cd /path/to/userbot && bash update.sh
-```
-
-It pulls the latest commit, reinstalls requirements and restarts the bot
-(Docker Compose, systemd `nub-userbot`, pm2 or screen — auto-detected).
-Your `.env`, sessions and database are preserved. First-time systemd setup: `deploy/nub-userbot.service`.
-
-Community: [@nub_coder_s](https://t.me/nub_coder_s) · More bots: [TheBotCore](https://t.me/thebotcore)

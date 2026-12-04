@@ -143,6 +143,10 @@ class MemoryCollection:
         _apply_update(doc, update)
         return _Result(matched=1, modified=1)
 
+    def delete_one(self, filt, *a, **kw):
+        found = self._docs.pop(filt.get("user_id"), None) is not None
+        return _Result(matched=int(found), modified=int(found))
+
     def find(self, filt=None, *a, **kw):
         if not filt:
             return list(self._docs.values())
@@ -255,6 +259,14 @@ class SqliteCollection:
             _apply_update(doc, update)
             self._put(key, doc)
         return _Result(matched=1, modified=1)
+
+    def delete_one(self, filt, *a, **kw):
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM sessions WHERE user_id = ?", (str(filt.get("user_id")),)
+            )
+            self._conn.commit()
+        return _Result(matched=cur.rowcount, modified=cur.rowcount)
 
     def find(self, filt=None, *a, **kw):
         with self._lock:
