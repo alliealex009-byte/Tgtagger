@@ -150,7 +150,11 @@ def parse_feedback_from_message(message_text: str) -> Optional[dict]:
     
     # Pattern: 4-6 emojis (with or without spaces) followed by a word
     # Match emoji sequence and extract the word after them
-    lines = message_text.split('\n')
+    normalized_text = (
+        message_text.replace('🟢', '🟩').replace('🟡', '🟨').replace('🔵', '🟨').replace('🟦', '🟨')
+        .replace('🔴', '🟥').replace('⬜', '🟥').replace('⬛', '🟥')
+    )
+    lines = normalized_text.split('\n')
     logger.debug(f"[PARSE] Split into {len(lines)} lines")
     
     for i, line in enumerate(lines):
@@ -178,6 +182,73 @@ def parse_feedback_from_message(message_text: str) -> Optional[dict]:
     return results if results else None
 
 
+
+_CUSTOM_EMOJI_COLOR_CACHE: Dict[int, str] = {}
+
+
+def _classify_color_token(text_or_name: str) -> Optional[str]:
+    t = (text_or_name or "").lower()
+    if any(k in t for k in ("🟩", "🟢", "green", "correct", "exact")):
+        return "🟩"
+    if any(k in t for k in ("🟨", "🟡", "🟦", "🔵", "yellow", "blue", "present", "misplaced", "orange", "🟧")):
+        return "🟨"
+    if any(k in t for k in ("🟥", "🔴", "⬜", "⬛", "red", "gray", "grey", "black", "white", "absent", "wrong")):
+        return "🟥"
+    return None
+
+
+async def parse_feedback_smart(client: Client, bot_message: Message, last_word: Optional[str]) -> Optional[dict]:
+    """Parse classic emoji+word rows, emoji-only rows, OR Telegram custom-emoji letter tiles."""
+    text = bot_message.text or ""
+    # 1. Classic format: 🟩 🟨 🟥 🟩 🟥 WORD
+    parsed = parse_feedback_from_message(text)
+    if parsed:
+        return parsed
+
+    # 2. Emoji-only rows (e.g. 🟥🟦🟦🟥🟥 with no word suffix) -> pair last row with last_word
+    norm = (
+        text.replace("🟢", "🟩").replace("🟡", "🟨").replace("🔵", "🟨").replace("🟦", "🟨").replace("🟧", "🟨")
+        .replace("🔴", "🟥").replace("⬜", "🟥").replace("⬛", "🟥")
+    )
+    emoji_rows = []
+    for line in norm.splitlines():
+        ems = re.findall(r"(🟩|🟨|🟥)", line)
+        if 4 <= len(ems) <= 6:
+            emoji_rows.append("".join(ems))
+    if emoji_rows and last_word and len(emoji_rows[-1]) == len(last_word):
+        return {last_word.upper(): emoji_rows[-1]}
+
+    # 3. Telegram Custom Emoji letter tiles (WordSeek's new circular tile UI)
+    entities = [
+        e for e in (bot_message.entities or [])
+        if getattr(e, "custom_emoji_id", None) is not None
+    ]
+    if entities and last_word:
+        # Take the last line's custom emojis matching len(last_word)
+        last_entities = entities[-len(last_word):]
+        missing_ids = [
+            int(e.custom_emoji_id) for e in last_entities
+            if int(e.custom_emoji_id) not in _CUSTOM_EMOJI_COLOR_CACHE
+        ]
+        if missing_ids:
+            try:
+                stickers = await client.get_custom_emoji_stickers(missing_ids)
+                for st in stickers:
+                    cid = getattr(st, "custom_emoji_id", None) or getattr(st, "file_unique_id", None)
+                    color = _classify_color_token(getattr(st, "emoji", "") or "") or _classify_color_token(getattr(st, "set_name", "") or "")
+                    if cid and color:
+                        _CUSTOM_EMOJI_COLOR_CACHE[int(cid)] = color
+                    logger.info(f"[WORDSEEK-EMOJI] id={cid} emoji={getattr(st, 'emoji', None)!r} set={getattr(st, 'set_name', None)!r} -> {color}")
+            except Exception as exc:
+                logger.warning(f"[WORDSEEK-EMOJI] Failed to inspect custom emojis: {exc}")
+
+        colors = [_CUSTOM_EMOJI_COLOR_CACHE.get(int(e.custom_emoji_id)) for e in last_entities]
+        if all(colors) and len(colors) == len(last_word):
+            return {last_word.upper(): "".join(colors)}
+
+    return None
+
+
 def is_game_over_message(text: str) -> bool:
     """Check if message indicates game is over"""
     game_over_keywords = [
@@ -202,31 +273,49 @@ def is_game_started_message(text: str) -> bool:
     return bool(any(k in t for k in start_keywords) or re.search(r'guess the\s*\d', t))
 
 
-def _is_game_bot_response(_, __, message: Message) -> bool:
-    """Match a supported game bot message carrying feedback or a game-over notice."""
-    if not (message.from_user and (message.from_user.username or '').lower() in ['wordseekbot', 'crocodilegameenn_bot']):
-        return False
+_BOT_RESPONSE_QUEUES: Dict[int, asyncio.Queue] = {}
+_WORDSEEK_BOTS = {'wordseekbot', 'crocodilegameenn_bot', 'wordseek_bot'}
+
+
+def _is_game_bot_message(message: Message) -> bool:
+    uname = (getattr(message.from_user, 'username', None) or '').lower()
+    if uname in _WORDSEEK_BOTS or 'wordseek' in uname:
+        return True
+    text = (message.text or '').lower()
+    if getattr(message.from_user, 'is_bot', False) and ('guesses' in text or 'letter mode' in text):
+        return True
+    return False
+
+
+@Client.on_message(filters.incoming & filters.text, group=5)
+async def _wordseek_bot_collector(client: Client, message: Message):
+    chat_id = message.chat.id
+    q = _BOT_RESPONSE_QUEUES.get(chat_id)
+    if not q:
+        return
+    if not _is_game_bot_message(message):
+        return
     text = message.text or ""
-    has_emoji = '🟩' in text or '🟨' in text or '🟥' in text
-    text_lower = text.lower()
-    has_game_over = ('congrats' in text_lower or 'word was' in text_lower or
-                     'correct word' in text_lower or 'game over' in text_lower)
-    return has_emoji or has_game_over
+    # Log raw text + custom emoji IDs if no classic emojis found so we can diagnose any new format
+    if not any(e in text for e in ('🟩', '🟨', '🟥')):
+        c_ids = [(e.custom_emoji_id, e.offset) for e in (message.entities or []) if getattr(e, 'custom_emoji_id', None)]
+        logger.info(f"[WORDSEEK-RAW] bot={getattr(message.from_user, 'username', None)} text={repr(text[:200])} custom_emojis={c_ids[:15]}")
+    await q.put(message)
 
 
-async def wait_for_bot_response(client: Client, chat_id: int, timeout: int = 10):
-    """
-    Wait for a supported game bot response with feedback (or a game-over notice).
-    Returns the bot's message, or None if the timeout elapses.
-    """
+
+
+@Client.on_edited_message(filters.incoming & filters.text, group=5)
+async def _wordseek_bot_edit_collector(client: Client, message: Message):
+    await _wordseek_bot_collector(client, message)
+
+
+async def wait_for_bot_response(client: Client, chat_id: int, timeout: int = 12):
+    """Wait for a WordSeek bot reply using an asyncio.Queue (safe on Kurigram 2.2.28)."""
+    q = _BOT_RESPONSE_QUEUES.setdefault(chat_id, asyncio.Queue())
     try:
-        message = await client.listen.Message(
-            filters.chat(chat_id) & filters.create(_is_game_bot_response),
-            timeout=timeout,
-        )
-        if message:
-            logger.info(f"[WAIT] ✓ Valid bot response found (ID: {message.id})")
-            logger.info(f"[WAIT] Full message text:\n{safe_text_preview(message.text, 2000)}")
+        message = await asyncio.wait_for(q.get(), timeout=timeout)
+        logger.info(f"[WAIT] ✓ Bot response received (ID: {message.id})")
         return message
     except asyncio.TimeoutError:
         logger.warning(f"[WAIT] Timeout after {timeout}s waiting for bot response in chat {chat_id}")
@@ -281,7 +370,7 @@ async def play_game_loop(client: Client, chat_id: int):
         else:
             # Parse feedback from bot message
             logger.debug(f"[LOOP] Bot message text: {bot_message.text}")
-            feedback = parse_feedback_from_message(bot_message.text)
+            feedback = await parse_feedback_smart(client, bot_message, game.get('last_sent_word'))
             
             if not feedback or not isinstance(feedback, dict):
                 logger.warning(f"[LOOP] Could not parse feedback from message: {safe_text_preview(bot_message.text, 200)}")
@@ -405,7 +494,7 @@ async def play_game_loop(client: Client, chat_id: int):
 # below — in a group chat it matched every outgoing message and swallowed them.
 @Client.on_message(
     filters.text
-    & (filters.user(['wordseekbot', 'crocodilegameenn_bot']) | filters.group)
+    & (filters.chat(['wordseekbot', 'crocodilegameenn_bot']) | filters.group)
     & ~filters.incoming,
     group=3,
 )
@@ -557,3 +646,15 @@ async def manual_guess(client: Client, message: Message):
     game['last_sent_word'] = word
     
     logger.info(f"[AUTO-GAME] Manual guess: {word}")
+
+
+@Client.on_message(filters.command(['stopgame', 'stopwordseek'], prefixes=HARDCODED_PREFIXES) & filters.me)
+async def stop_wordseek_game(client: Client, message: Message):
+    chat_id = message.chat.id
+    if chat_id in ACTIVE_GAMES:
+        ACTIVE_GAMES[chat_id]['game_active'] = False
+        ACTIVE_GAMES.pop(chat_id, None)
+        _BOT_RESPONSE_QUEUES.pop(chat_id, None)
+        await message.edit_text("🛑 **WordSeek auto-play stopped.**")
+    else:
+        await message.edit_text("ℹ️ **No active WordSeek game in this chat.**")

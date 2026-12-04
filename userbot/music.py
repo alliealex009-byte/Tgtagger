@@ -726,4 +726,6 @@ music_categories = {
 
 # Update global commands and categories
 commands.update(music_commands)
-categories.update(music_categories)
+for _name, _cmds in music_categories.items():
+    # Merge: replacing the list dropped song, video, vc1 and vc0 from the menu.
+    categories[_name] = list(dict.fromkeys(categories.get(_name, []) + _cmds))

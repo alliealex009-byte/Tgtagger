@@ -30,7 +30,6 @@ async def alive(client, message):
         f"{stats_block}\n\n"
         f"<b><a href='https://t.me/{GROUP}'>SUPPORT</a></b> | "
         f"<b><a href='https://t.me/{CHANNEL}'>CHANNEL</a></b> | "
-        f"<b><a href='https://t.me/thebotcore'>THEBOTCORE</a></b> | "
         f"<b><a href='tg://user?id={client.me.id}'>OWNER</a></b>"
     )
     try:

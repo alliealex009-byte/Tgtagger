@@ -63,6 +63,15 @@ async def find_random_words(filename, start_letter, word_length, include_letter=
 
 pattern = r"(is accepted\.|has been used\.|is not)"
 
+_WC_QUEUES = {}
+
+@Client.on_message(filters.user("on9wordchainbot") & filters.group & filters.text & filters.regex(pattern), group=6)
+async def _wordchain_response_collector(client, message):
+    q = _WC_QUEUES.get(message.chat.id)
+    if q is not None:
+        await q.put(message)
+
+
 # Listen to messages from the specific user @on9wordchainbot in a group context
 # filters.text: without it a photo or a service message from the bot arrived with
 # message.text as None, and the "Turn:" test below raised TypeError.
@@ -146,10 +155,8 @@ async def wordchain_listener(client, message):
                     await client.send_chat_action(chat_id, enums.ChatAction.TYPING)
                     await client.send_message(chat_id, random_word)
                     try:
-                        response = await client.listen.Message(
-        filters.regex(pattern) & filters.user(message.from_user.id) & filters.chat(message.chat.id),
-        timeout=4
-    )
+                        q = _WC_QUEUES.setdefault(chat_id, asyncio.Queue())
+                        response = await asyncio.wait_for(q.get(), timeout=4)
                         if response.entities:
                          for entity in response.entities:
                           if entity.type == enums.MessageEntityType.ITALIC:
@@ -183,3 +190,37 @@ async def reset_used_words(client, message):
     else:
         await message.reply("No used words to reset.")
 
+
+
+@Client.on_message(filters.command("game", prefixes=HARDCODED_PREFIXES) & filters.me)
+async def game_toggle_cmd(client, message):
+    uid = client.me.id
+    args = message.command[1:] if len(message.command) > 1 else []
+    arg = args[0].lower() if args else "status"
+    if arg in ("on", "enable", "true", "1"):
+        user_sessions.update_one({"user_id": uid}, {"$set": {"game": True}}, upsert=True)
+        await message.edit_text("✅ **Game Auto-Play (WordChain & WordSeek) is now ON.**")
+    elif arg in ("off", "disable", "false", "0"):
+        user_sessions.update_one({"user_id": uid}, {"$set": {"game": False}}, upsert=True)
+        await message.edit_text("❌ **Game Auto-Play (WordChain & WordSeek) is now OFF.**")
+    else:
+        udata = user_sessions.find_one({"user_id": uid}) or {}
+        state = "✅ ON" if udata.get("game", True) else "❌ OFF"
+        await message.edit_text(
+            f"🎮 **Game Auto-Play Status:** {state}\n"
+            "Use `.game on` or `.game off` to toggle."
+        )
+
+
+@Client.on_message(filters.command("wordchain", prefixes=HARDCODED_PREFIXES) & filters.me)
+async def wordchain_info_cmd(client, message):
+    uid = client.me.id
+    udata = user_sessions.find_one({"user_id": uid}) or {}
+    state = "✅ ON" if udata.get("game", True) else "❌ OFF"
+    await message.edit_text(
+        f"⛓️ **WordChain Auto-Play (@on9wordchainbot)**\n"
+        f"• **Status:** {state}\n"
+        f"• **Toggle:** `.game on` / `.game off`\n"
+        f"• **Reset words:** `.clr`\n"
+        f"• **How it works:** Join any `@on9wordchainbot` group game — when it's your turn, your account replies automatically."
+    )
