@@ -30,11 +30,8 @@ logger = logging.getLogger("userbot.owner")
 
 
 def is_deployer_owner(user_id: int) -> bool:
-    if user_id in OWNER_IDS:
-        return True
-    if clients and user_id in clients:
-        return True
-    return False
+    # Strictly restrict Owner Panel to OWNER_IDS configured in .env
+    return user_id in OWNER_IDS
 
 
 def _owner_menu() -> InlineKeyboardMarkup:
@@ -48,7 +45,7 @@ def _owner_menu() -> InlineKeyboardMarkup:
         [
             [
                 InlineKeyboardButton(
-                    f"⏱️ Global Delay ({delay_str}s) [5-60s]",
+                    f"⏱️ Global Delay ({delay_str}s) [2-10s]",
                     callback_data="owner_set_delay",
                     style=ButtonStyle.PRIMARY,
                 )
@@ -267,7 +264,7 @@ async def owner_input_handler(client: Client, message: Message) -> None:
         try:
             val = float(text)
         except ValueError:
-            await message.reply_text("❌ Invalid number. Enter a value between 5 and 60.")
+            await message.reply_text("❌ Invalid number. Enter a value between 2 and 10.")
             return
 
         if val < MIN_TAG_DELAY or val > MAX_TAG_DELAY:

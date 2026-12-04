@@ -33,6 +33,14 @@ from pyrogram.enums import ParseMode, ChatMemberStatus, ButtonStyle
 from config import *
 from utils.multi_user import upsert_bot_user, get_effective_delay, can_user_set_delay
 from bot.owner import is_deployer_owner
+from bot.ui import (
+    categories_page,
+    category_page,
+    command_page,
+    edit_page,
+    home_page,
+    send_page,
+)
 from tools import *
 from utils.message import Msg, plain_text
 
@@ -48,33 +56,6 @@ from utils.custom_emojis import (
 logger = logging.getLogger("userbot")
 
 
-MORE_BOTS_URL = os.getenv("MORE_BOTS_URL", "https://t.me/thebotcore")
-
-
-brief_explanation = f"""<b>{Msg.EMOJI_ROCKET} NUB USERBOT</b>
-
-<b>Ultimate Telegram Automation &amp; Multi-tool System</b>
-
-<table border="1">
-<tr><th>Feature</th><th>Description</th></tr>
-<tr><td>{Msg.EMOJI_MUSIC} Voice Player</td><td>Stream YouTube audio/video in calls with full queue control</td></tr>
-<tr><td>{Msg.EMOJI_NOTE} Media Saver</td><td>Automatically save disappearing &amp; restricted media</td></tr>
-<tr><td>{Msg.EMOJI_SHIELD} Restricted Chats</td><td>Download content from private channels &amp; groups</td></tr>
-<tr><td>{Msg.EMOJI_DOWNLOAD} Downloader</td><td>Fast multi-link Telegram &amp; HTTP media downloader</td></tr>
-<tr><td>{Msg.EMOJI_GEAR} AI &amp; Tools</td><td>Agentic AI search, anti-spam, auto-reactions &amp; custom prefixes</td></tr>
-</table>
-
-<blockquote expandable>⚡ <b>Quick Navigation Guide</b>
-<code>/commands</code> — Browse all commands by category
-<code>/settings</code> — Customize preferences &amp; toggle modes
-<code>/status</code> — Inspect live bot metrics &amp; session status
-<code>/ping</code> — Test server latency &amp; system health</blockquote>
-
-<blockquote>
-{Msg.EMOJI_STAR} Community: @{GROUP} | {Msg.EMOJI_ROCKET} Updates: @{CHANNEL}
-</blockquote>"""
-
-
 def build_settings_ui(user_data: dict):
     """Build the settings message text and keyboard from user_data using native tables and ButtonStyle."""
     spam_control  = user_data.get('Spam_control', True)
@@ -87,19 +68,17 @@ def build_settings_ui(user_data: dict):
 
     ON, OFF = '✅ Enabled', '❌ Disabled'
 
-    # --- message with native HTML table ---
     text = (
         f"<b>{Msg.EMOJI_GEAR} Userbot Settings</b>\n\n"
-        f'<table border="1">\n'
-        f'<tr><th>Setting</th><th>Status</th></tr>\n'
-        f'<tr><td>DM Welcome</td><td>{ON if spam_control else OFF}</td></tr>\n'
-        f'<tr><td>Auto-delete</td><td>{str(delete_count) + " msgs" if (spam_control and delete_count > 0) else "Off"}</td></tr>\n'
-        f'<tr><td>Auto-block</td><td>{str(block_count) + " msgs" if (spam_control and block_count > 0) else "Off"}</td></tr>\n'
-        f'<tr><td>Word Chain Bot</td><td>{ON if game_control else OFF}</td></tr>\n'
-        f'<tr><td>Music Plugin</td><td>{ON if music_control else OFF}</td></tr>\n'
-        f'<tr><td>Auto Reaction</td><td>{react_emojis[react_control - 1] if react_control else "Off"}</td></tr>\n'
-        f'</table>\n\n'
-        f'<blockquote>Tap the buttons below to toggle options, then click Done to save.</blockquote>'
+        f"<blockquote expandable>"
+        f"• <b>DM Welcome:</b> {ON if spam_control else OFF}\n"
+        f"• <b>Auto-delete:</b> {str(delete_count) + ' msgs' if (spam_control and delete_count > 0) else 'Off'}\n"
+        f"• <b>Auto-block:</b> {str(block_count) + ' msgs' if (spam_control and block_count > 0) else 'Off'}\n"
+        f"• <b>Word Chain Bot:</b> {ON if game_control else OFF}\n"
+        f"• <b>Music Plugin:</b> {ON if music_control else OFF}\n"
+        f"• <b>Auto Reaction:</b> {react_emojis[react_control - 1] if react_control else 'Off'}"
+        f"</blockquote>\n\n"
+        f"<i>Tap the buttons below to toggle options, then click Save Preferences.</i>"
     )
 
     # --- keyboard with ButtonStyle ---
@@ -164,142 +143,86 @@ def build_settings_ui(user_data: dict):
     return text, InlineKeyboardMarkup(buttons)
 
 
-CAT_PER_PAGE = 10   # category buttons per page (2 columns x 5 rows)
-CMD_PER_PAGE = 8    # commands shown per category page
-
-
-def _cat_names() -> list:
-    return [str(c) for c in categories.keys()]
-
-
-def _commands_keyboard(page: int = 0):
-    """Paginated category picker used by /commands and the Back button."""
-    names = _cat_names()
-    if not names:
-        return None
-    pages = max(1, -(-len(names) // CAT_PER_PAGE))
-    page = max(0, min(page, pages - 1))
-    chunk = names[page * CAT_PER_PAGE:(page + 1) * CAT_PER_PAGE]
-    rows, row = [], []
-    for i, name in enumerate(chunk, start=page * CAT_PER_PAGE):
-        row.append(InlineKeyboardButton(name, callback_data=f"cat|{i}|0", style=ButtonStyle.PRIMARY))
-        if len(row) == 2:
-            rows.append(row)
-            row = []
-    if row:
-        rows.append(row)
-    nav = []
-    if page > 0:
-        nav.append(InlineKeyboardButton("« Prev", callback_data=f"catlist|{page - 1}", style=ButtonStyle.PRIMARY))
-    nav.append(InlineKeyboardButton(f"{page + 1}/{pages}", callback_data="noop"))
-    if page < pages - 1:
-        nav.append(InlineKeyboardButton("Next »", callback_data=f"catlist|{page + 1}", style=ButtonStyle.PRIMARY))
-    rows.append(nav)
-    rows.append([InlineKeyboardButton("🏠 Home Dashboard", callback_data="home", style=ButtonStyle.SUCCESS)])
-    return InlineKeyboardMarkup(rows)
-
-
-def _browser_text(page: int = 0) -> str:
-    names = _cat_names()
-    pages = max(1, -(-len(names) // CAT_PER_PAGE))
-    return (
-        f"{Msg.EMOJI_PIN} <b>COMMAND CATEGORIES</b>\n"
-        f"<blockquote>Select a category to explore its commands and usages.\n"
-        f"📂 <b>{len(names)}</b> categories • page <b>{min(page, pages - 1) + 1}/{pages}</b></blockquote>"
-    )
-
-
 # ─────────────────────────── /start ────────────────────────────────────────
-def _welcome_text(user) -> str:
-    delay = get_effective_delay(user.id)
-    delay_str = int(delay) if float(delay).is_integer() else delay
-    uname = html_esc(user.first_name or "there")
-
-    return (
-        f"🚀 <b>USERBOT DEPLOYER</b>\n"
-        f"⚡️ <i>Ultimate Telegram Automation &amp; TagAll Engine</i> — Welcome, <b>{uname}</b>!\n\n"
-        f"<blockquote expandable>"
-        f"⚡️ <b>Key Capabilities &amp; Engine</b>\n"
-        f"• <b>📣 TagAll Suite:</b> <code>.tagall</code>, <code>.tagadmins</code>, <code>.tagactive</code>, <code>.tagevery</code> ({delay_str}s delay)\n"
-        f"• <b>🎵 VC Player:</b> Hi-Fi audio &amp; video in group calls\n"
-        f"• <b>📂 Media Saver:</b> Auto-preserve disappearing &amp; restricted media\n"
-        f"• <b>🚀 Auto-Forward &amp; AI:</b> Channel sync, AI agent, games, stickers &amp; anti-spam"
-        f"</blockquote>\n"
-        f"<blockquote expandable>"
-        f"🚀 <b>4-Step Quick Setup Guide</b>\n"
-        f"1. <b>Authenticate:</b> Tap <i>Login Userbot</i> below or send <code>/login</code>\n"
-        f"2. <b>Explore:</b> Browse all commands via <code>/commands</code>\n"
-        f"3. <b>Customize:</b> Configure preferences via <code>/settings</code>\n"
-        f"4. <b>Benchmark:</b> Check latency via <code>/ping</code>"
-        f"</blockquote>\n"
-        f"<blockquote expandable>"
-        f"🛡 <b>Support &amp; Service Guarantees</b>\n"
-        f"• <b>Multi-User Isolated:</b> Many users can connect their own accounts independently\n"
-        f"• <b>Strict Privacy:</b> Only <b>your</b> logged-in account can trigger commands on it\n"
-        f"• <b>Bot Owner:</b> {html_esc(BOT_OWNER)} | <b>Community:</b> @{GROUP} | <a href=\"{MORE_BOTS_URL}\">TheBotCore</a>"
-        f"</blockquote>\n"
-        f"Select an option below to get started:"
-    )
-
-
 def _build_start_keyboard(user_id: int) -> InlineKeyboardMarkup:
     owner_handle = BOT_OWNER.lstrip("@")
     rows = [
-        [InlineKeyboardButton("📱 Login Userbot (Instant)", callback_data="login_otp", style=ButtonStyle.SUCCESS)],
-        [InlineKeyboardButton("🔑 Login via Session String", callback_data="login_session", style=ButtonStyle.PRIMARY)],
+        [InlineKeyboardButton("📱 Login Userbot (OTP + 2FA)", callback_data="login_otp", style=ButtonStyle.SUCCESS)],
+        [InlineKeyboardButton("🔑 Login via Pyrogram Session", callback_data="login_session", style=ButtonStyle.PRIMARY)],
         [
-            InlineKeyboardButton("📚 Explore Commands", callback_data="open_commands", style=ButtonStyle.PRIMARY),
+            InlineKeyboardButton("📚 Commands", callback_data="open_commands"),
             InlineKeyboardButton("⚙️ Settings", callback_data="open_settings"),
         ],
         [
-            InlineKeyboardButton("⚡️ Latency Test", callback_data="open_ping"),
+            InlineKeyboardButton("⚡️ Ping", callback_data="open_ping"),
             InlineKeyboardButton(f"👑 Owner ({BOT_OWNER})", url=f"https://t.me/{owner_handle}"),
-        ],
-        [
-            InlineKeyboardButton("💬 Community", url=f"https://t.me/{GROUP}"),
-            InlineKeyboardButton("🤖 More Bots", url=MORE_BOTS_URL),
         ],
     ]
     if can_user_set_delay(user_id):
-        rows.insert(2, [InlineKeyboardButton("⏱️ Set My TagAll Delay (5-60s)", callback_data="user_set_delay", style=ButtonStyle.PRIMARY)])
+        rows.insert(2, [InlineKeyboardButton("⏱️ Set My TagAll Delay (2-10s)", callback_data="user_set_delay", style=ButtonStyle.PRIMARY)])
     if is_deployer_owner(user_id):
         rows.append([InlineKeyboardButton("🛡️ Owner Panel", callback_data="owner_panel", style=ButtonStyle.DANGER)])
     return InlineKeyboardMarkup(rows)
 
 
+# Strong references to fire-and-forget writes; asyncio only holds weak ones.
+_pending_writes = set()
+
+
+def _log_write_failure(task):
+    _pending_writes.discard(task)
+    if not task.cancelled() and task.exception():
+        logger.warning("[BOT] Could not record bot user: %s", task.exception())
+
+
+async def _home_for(user):
+    """Build the dashboard. Database calls are blocking, so they run off the loop."""
+    delay, keyboard = await asyncio.to_thread(
+        lambda: (get_effective_delay(user.id), _build_start_keyboard(user.id))
+    )
+    return home_page(user.first_name or "there", delay, keyboard)
+
+
 @Client.on_message(filters.command("start") & filters.private)
 async def start_handler(client, message: Message):
     user = message.from_user
-    upsert_bot_user(user.id, user.first_name or "User", user.username)
-    welcome_caption = _welcome_text(user)
+    # Bookkeeping only: the reply does not wait for it.
+    task = asyncio.create_task(
+        asyncio.to_thread(upsert_bot_user, user.id, user.first_name or "User", user.username)
+    )
+    _pending_writes.add(task)
+    task.add_done_callback(_log_write_failure)
+    await send_page(client, message, await _home_for(user), with_image=True)
 
-    kb = _build_start_keyboard(user.id)
-    photo_path = WELCOME_IMAGE if (WELCOME_IMAGE and os.path.exists(WELCOME_IMAGE)) else "userbot.jpg"
-    try:
-        await client.send_photo(
-            chat_id=message.chat.id,
-            photo=photo_path,
-            caption=welcome_caption,
-            parse_mode=ParseMode.HTML,
-            reply_markup=kb,
-            reply_to_message_id=message.id,
-        )
-    except Exception as e:
-        logger.error(f"[BOT] Error sending start photo: {e}")
-        await message.reply(welcome_caption, parse_mode=ParseMode.HTML, reply_markup=kb)
+
+@Client.on_callback_query(filters.regex(r"^ui:"))
+async def ui_callbacks(client, query: CallbackQuery):
+    # Answer first so the button stops spinning while the page is built.
+    await query.answer()
+    parts = query.data.split(":", 3)
+    kind = parts[1]
+    if kind == "home":
+        return await edit_page(query, await _home_for(query.from_user), with_image=True)
+    if kind == "cat":
+        page = category_page(int(parts[2]))
+    elif kind == "cmd":
+        page = command_page(int(parts[2]), parts[3])
+    else:
+        page = categories_page()
+    await edit_page(query, page)
 
 
 @Client.on_callback_query(filters.regex(r"^open_(commands|settings|ping)$"))
 async def quick_nav_callbacks(client, query: CallbackQuery):
     action = query.data.split("_", 1)[1]
+    await query.answer()
     if action == "commands":
-        await commands_handler(client, query.message)
+        await edit_page(query, categories_page())
     elif action == "settings":
         query.message.from_user = query.from_user
         await settings_handler(client, query.message)
     elif action == "ping":
         await ping_command(client, query.message)
-    await query.answer()
 
 
 
@@ -357,109 +280,18 @@ async def ping_command(client, message: Message):
 # ─────────────────────────── /commands ─────────────────────────────────────
 @Client.on_message(filters.command("commands") & filters.private)
 async def commands_handler(client, message: Message):
-    markup = _commands_keyboard()
-    if markup is None:
-        await message.reply("📌 <b>Categories Unavailable</b>\nNo categories are currently loaded.", parse_mode=ParseMode.HTML)
-        return
-    await message.reply(_browser_text(0), reply_markup=markup, parse_mode=ParseMode.HTML)
+    await send_page(client, message, categories_page())
 
 
-async def _safe_edit(query: CallbackQuery, text: str, markup) -> None:
-    try:
-        await query.edit_message_text(text, reply_markup=markup, parse_mode=ParseMode.HTML)
-    except Exception as e:
-        # MESSAGE_NOT_MODIFIED on repeated taps is harmless; photo captions need edit_caption
-        if "MESSAGE_NOT_MODIFIED" in str(e):
-            return
-        try:
-            await query.edit_message_caption(text, reply_markup=markup, parse_mode=ParseMode.HTML)
-        except Exception as e2:
-            if "MESSAGE_NOT_MODIFIED" not in str(e2):
-                logger.error(f"[BOT] edit failed: {e2}")
-
-
-@Client.on_callback_query(filters.regex(r"^noop$"))
-async def noop_handler(client, query: CallbackQuery):
-    await query.answer()
-
-
-@Client.on_callback_query(filters.regex(r"^catlist\|\d+$"))
-async def catlist_handler(client, query: CallbackQuery):
-    page = int(query.data.split("|")[1])
-    markup = _commands_keyboard(page)
-    if markup is None:
-        await query.answer("No categories loaded.", show_alert=True)
-        return
-    await _safe_edit(query, _browser_text(page), markup)
-    await query.answer()
-
-
-@Client.on_callback_query(filters.regex(r"^cat\|\d+\|\d+$"))
-async def category_handler(client, query: CallbackQuery):
-    _, idx, page = query.data.split("|")
-    idx, page = int(idx), int(page)
-    names = _cat_names()
-    if idx >= len(names):
-        await query.answer("Category not found.", show_alert=True)
-        return
-    category = names[idx]
-    cmds = list(categories.get(category, []))
-    pages = max(1, -(-len(cmds) // CMD_PER_PAGE))
-    page = max(0, min(page, pages - 1))
-
-    if cmds:
-        blocks = []
-        for cmd in cmds[page * CMD_PER_PAGE:(page + 1) * CMD_PER_PAGE]:
-            raw = commands.get(cmd, "Description not available")
-            desc, usage, *_ = parse_help_entry(raw)
-            usage = (usage or f"[prefix]{cmd}").replace("[prefix]", ".")
-            blocks.append(
-                f"<blockquote expandable>▸ <b>{html_esc(cmd)}</b> — {html_esc(desc)}\n"
-                f"<b>Usage:</b> <code>{html_esc(usage)}</code></blockquote>"
-            )
-        body = "\n".join(blocks)
-    else:
-        body = "<i>No commands in this category yet.</i>"
-
-    prefixes = ", ".join(f"<code>{html_esc(p)}</code>" for p in HARDCODED_PREFIXES)
-    text = (
-        f"{Msg.EMOJI_ROCKET} <b>{html_esc(category).upper()} COMMANDS</b>\n"
-        f"<i>Available commands ({page + 1}/{pages}) • tap a block to expand</i>\n\n"
-        f"{body}\n\n<b>Prefixes:</b> {prefixes}"
-    )
-    nav = []
-    if page > 0:
-        nav.append(InlineKeyboardButton("« Prev", callback_data=f"cat|{idx}|{page - 1}", style=ButtonStyle.PRIMARY))
-    if page < pages - 1:
-        nav.append(InlineKeyboardButton("Next »", callback_data=f"cat|{idx}|{page + 1}", style=ButtonStyle.PRIMARY))
-    rows = [nav] if nav else []
-    rows.append([
-        InlineKeyboardButton("« Categories", callback_data=f"catlist|{idx // CAT_PER_PAGE}", style=ButtonStyle.PRIMARY),
-        InlineKeyboardButton("🏠 Home Dashboard", callback_data="home", style=ButtonStyle.SUCCESS),
-    ])
-    await _safe_edit(query, text, InlineKeyboardMarkup(rows))
-    await query.answer()
-
-
-@Client.on_callback_query(filters.regex(r"^back$"))
-async def back_handler(client, query: CallbackQuery):
-    await catlist_handler(client, _with_data(query, "catlist|0"))
-
-
-def _with_data(query: CallbackQuery, data: str) -> CallbackQuery:
-    query.data = data
-    return query
-
-
-@Client.on_callback_query(filters.regex(r"^home$"))
-async def home_handler(client, query: CallbackQuery):
-    user = query.from_user
-    await _safe_edit(query, _welcome_text(user), _build_start_keyboard(user.id))
-    await query.answer()
+# Used by the "COMMANDS" button on the inline status card.
+@Client.on_callback_query(filters.regex(r'^back$'))
+async def back_handler(client, callback_query: CallbackQuery):
+    await callback_query.answer()
+    await edit_page(callback_query, categories_page())
 
 
 # ─────────────────────────── /settings ─────────────────────────────────────
-@Client.on_message(filters.command("settings") & filters.private & _owner_filter())
+@Client.on_message(filters.command("settings") & filters.private)
 async def settings_handler(client, message: Message):
     sender_id = message.from_user.id
     user_data = user_sessions.find_one({"user_id": sender_id}) or {"user_id": sender_id}
@@ -467,7 +299,7 @@ async def settings_handler(client, message: Message):
     await message.reply(text, reply_markup=markup, parse_mode=ParseMode.HTML)
 
 
-@Client.on_callback_query(filters.regex(r"^toggle_") & _owner_filter())
+@Client.on_callback_query(filters.regex(r"^toggle_"))
 async def toggle_setting(client, callback_query: CallbackQuery):
     sender_id = callback_query.from_user.id
     user_data = user_sessions.find_one({"user_id": sender_id}) or {"user_id": sender_id}
@@ -491,6 +323,9 @@ async def toggle_setting(client, callback_query: CallbackQuery):
         new_value = not user_data.get(setting, False)
 
     user_sessions.update_one({"user_id": sender_id}, {"$set": {setting: new_value}}, upsert=True)
+    linked_tg = USER_TO_TG.get(sender_id)
+    if linked_tg and linked_tg != sender_id:
+        user_sessions.update_one({"user_id": linked_tg}, {"$set": {setting: new_value}}, upsert=True)
 
     if setting == 'game':
         games[sender_id] = new_value
@@ -500,7 +335,7 @@ async def toggle_setting(client, callback_query: CallbackQuery):
     await callback_query.edit_message_text(text, reply_markup=markup, parse_mode=ParseMode.HTML)
 
 
-@Client.on_callback_query(filters.regex(r"^save_settings$") & _owner_filter())
+@Client.on_callback_query(filters.regex(r"^save_settings$"))
 async def save_settings(client, callback_query: CallbackQuery):
     sender_id = callback_query.from_user.id
     user_data = user_sessions.find_one({"user_id": sender_id}) or {"user_id": sender_id}
@@ -510,13 +345,11 @@ async def save_settings(client, callback_query: CallbackQuery):
 
     success_html = (
         f"<b>{Msg.EMOJI_SUCCESS} Settings Saved</b>\n\n"
-        f"Your preferences have been successfully updated and applied:\n\n"
-        f'<table border="1">\n'
-        f'<tr><th>Setting</th><th>Status</th></tr>\n'
-        f'<tr><td>DM Welcome</td><td>{spam_control}</td></tr>\n'
-        f'<tr><td>Word Chain Bot</td><td>{game_control}</td></tr>\n'
-        f'<tr><td>Music Plugin</td><td>{music_control}</td></tr>\n'
-        f'</table>'
+        f"<blockquote expandable>"
+        f"• <b>DM Welcome:</b> {spam_control}\n"
+        f"• <b>Word Chain Bot:</b> {game_control}\n"
+        f"• <b>Music Plugin:</b> {music_control}"
+        f"</blockquote>"
     )
     await callback_query.edit_message_text(
         success_html,
@@ -525,7 +358,7 @@ async def save_settings(client, callback_query: CallbackQuery):
 
 
 # ─────────────────────────── /status ───────────────────────────────────────
-@Client.on_message(filters.command("status") & filters.private & _owner_filter())
+@Client.on_message(filters.command("status") & filters.private)
 async def status_handler(client, message: Message):
     command_args = cmd_text(message).split()
     if message.reply_to_message and message.reply_to_message.from_user:
@@ -562,18 +395,18 @@ async def status_handler(client, message: Message):
 
     status_message = (
         f"<b>{Msg.EMOJI_CROWN} User Status</b>\n\n"
-        f'<table border="1">\n'
-        f'<tr><th>User Attribute</th><th>Value</th></tr>\n'
-        f'<tr><td>Name</td><td>{user_name}</td></tr>\n'
-        f'<tr><td>Username</td><td>{username_str}</td></tr>\n'
-        f'<tr><td>User ID</td><td><code>{user_id}</code></td></tr>\n'
-        f'<tr><td>Userbot Status</td><td>{userbot_status}</td></tr>\n'
-        f'<tr><td>Uptime</td><td>{uptime}</td></tr>\n'
-        f'<tr><th>Bot Plugin</th><th>Status</th></tr>\n'
-        f'<tr><td>DM Welcome</td><td>{spam_control}</td></tr>\n'
-        f'<tr><td>Word Chain Bot</td><td>{game}</td></tr>\n'
-        f'<tr><td>Music Player</td><td>{music}</td></tr>\n'
-        f'</table>'
+        f"<blockquote expandable>"
+        f"• <b>Name:</b> {user_name}\n"
+        f"• <b>Username:</b> {username_str}\n"
+        f"• <b>User ID:</b> <code>{user_id}</code>\n"
+        f"• <b>Userbot Status:</b> {userbot_status}\n"
+        f"• <b>Uptime:</b> <code>{uptime}</code>"
+        f"</blockquote>\n"
+        f"<blockquote expandable>"
+        f"• <b>DM Welcome:</b> {spam_control}\n"
+        f"• <b>Word Chain Bot:</b> {game}\n"
+        f"• <b>Music Player:</b> {music}"
+        f"</blockquote>"
     )
 
     await message.reply(status_message, parse_mode=ParseMode.HTML)
@@ -629,7 +462,7 @@ async def inline_query_handler(client, query: InlineQuery):
             chat = await userbot.get_chat(chat_id)
             members_count = await userbot.get_chat_members_count(chat_id)
             banall_message = (
-                f"<b>⚠️ Confirm Ban All Users</b>\n\n"
+                f"<h1>⚠️ Confirm Ban All Users</h1>\n\n"
                 f'<table border="1">\n'
                 f'<tr><th>Target Group</th><td>{html_esc(chat.title)}</td></tr>\n'
                 f'<tr><th>Total Members</th><td>{members_count}</td></tr>\n'
@@ -663,7 +496,7 @@ async def inline_query_handler(client, query: InlineQuery):
     username = f"@{info.username}" if info.username else "No username"
     connected = clients.get(user_id) is not None
     status_message = (
-        f"<b>{Msg.EMOJI_STAR} NUB Userbot</b>\n\n"
+        f"<h1>{Msg.EMOJI_STAR} NUB Userbot</h1>\n\n"
         f'<table border="1">\n'
         f'<tr><th>User</th><td>{name}</td></tr>\n'
         f'<tr><th>Username</th><td>{username}</td></tr>\n'
@@ -692,14 +525,14 @@ async def banall_callback_handler(client, callback_query: CallbackQuery):
 
     if action != "confirm":
         return await callback_query.edit_message_text(
-            f"<b>❌ Action Cancelled</b>The ban-all operation has been safely aborted.",
+            f"<h1>❌ Action Cancelled</h1><p>The ban-all operation has been safely aborted.</p>",
             parse_mode=ParseMode.HTML,
         )
 
     userbot = clients.get(sender)
     if not userbot:
         return await callback_query.edit_message_text(
-            f"<b>❌ Userbot Unavailable</b>Your userbot is not currently connected. Use <code>/restart</code> to reconnect.",
+            f"<h1>❌ Userbot Unavailable</h1><p>Your userbot is not currently connected. Use <code>/restart</code> to reconnect.</p>",
             parse_mode=ParseMode.HTML,
         )
 
@@ -716,7 +549,7 @@ async def banall_callback_handler(client, callback_query: CallbackQuery):
                     if banned_count % 10 == 0:
                         try:
                             await callback_query.edit_message_text(
-                                f"<b>🔨 Banning in Progress</b>\n\n"
+                                f"<h1>🔨 Banning in Progress</h1>\n\n"
                                 f'<table border="1">\n'
                                 f'<tr><th>Group</th><td>{html_esc(chat.title)}</td></tr>\n'
                                 f'<tr><th>Banned</th><td>{banned_count} / {total_users}</td></tr>\n'
@@ -729,7 +562,7 @@ async def banall_callback_handler(client, callback_query: CallbackQuery):
                 continue
         rate = (banned_count / total_users * 100) if total_users else 0
         await callback_query.edit_message_text(
-            f"<b>✅ Ban All Completed</b>\n\n"
+            f"<h1>✅ Ban All Completed</h1>\n\n"
             f'<table border="1">\n'
             f'<tr><th>Group</th><td>{html_esc(chat.title)}</td></tr>\n'
             f'<tr><th>Total Members</th><td>{total_users}</td></tr>\n'
@@ -740,7 +573,7 @@ async def banall_callback_handler(client, callback_query: CallbackQuery):
         )
     except Exception as e:
         await callback_query.edit_message_text(
-            f"<b>❌ Error</b><blockquote>{html_esc(e)}</blockquote>",
+            f"<h1>❌ Error</h1><blockquote>{html_esc(e)}</blockquote>",
             parse_mode=ParseMode.HTML,
         )
 
@@ -763,7 +596,7 @@ async def stop_handler(client, message: Message):
     sender = message.from_user.id
     if not _is_owner(sender):
         return await message.reply(
-            f"<b>{Msg.EMOJI_LOCK} Access Denied</b>\n\n"
+            f"<h1>{Msg.EMOJI_LOCK} Access Denied</h1>\n\n"
             f"<blockquote>This command is restricted to the userbot owner.</blockquote>",
             parse_mode=ParseMode.HTML,
         )
@@ -771,12 +604,12 @@ async def stop_handler(client, message: Message):
     userbot = clients.get(sender)
     if userbot is None:
         return await message.reply(
-            f"<b>{Msg.EMOJI_INFO} Userbot Already Stopped</b>\n\n"
+            f"<h1>{Msg.EMOJI_INFO} Userbot Already Stopped</h1>\n\n"
             f"<blockquote>Use <code>/restart</code> to bring it back online.</blockquote>",
             parse_mode=ParseMode.HTML,
         )
     await message.reply(
-        f"<b>{Msg.EMOJI_WARNING} Stopping Userbot</b>\n\n"
+        f"<h1>{Msg.EMOJI_WARNING} Stopping Userbot</h1>\n\n"
         f"<blockquote>Use <code>/restart</code> to relaunch your session at any time.</blockquote>",
         parse_mode=ParseMode.HTML,
     )
@@ -792,13 +625,13 @@ async def restart_handler(client, message: Message):
     sender = message.from_user.id
     if not _is_owner(sender):
         return await message.reply(
-            f"<b>{Msg.EMOJI_LOCK} Access Denied</b>\n\n"
+            f"<h1>{Msg.EMOJI_LOCK} Access Denied</h1>\n\n"
             f"<blockquote>This command is restricted to the userbot owner.</blockquote>",
             parse_mode=ParseMode.HTML,
         )
 
     await message.reply(
-        f"<b>{Msg.EMOJI_LOADING} Restarting Process</b>\n\n"
+        f"<h1>{Msg.EMOJI_LOADING} Restarting Process</h1>\n\n"
         f"<blockquote>Relaunching userbot instance. Please stand by...</blockquote>",
         parse_mode=ParseMode.HTML,
     )
