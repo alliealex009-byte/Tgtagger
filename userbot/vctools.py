@@ -101,3 +101,137 @@ async def end_group_call(client, message):
 
 
 
+
+import asyncio
+from pyrogram.errors import FloodWait
+from pyrogram.raw import functions as raw_functions, types as raw_types
+from utils.entities_helper import (
+    clear_loop,
+    extract_payload_with_entities,
+    register_loop,
+)
+
+
+async def _get_active_group_call(client, chat_id):
+    chat_peer = await client.resolve_peer(chat_id)
+    full_chat = None
+    if isinstance(chat_peer, InputPeerChannel):
+        full_chat = (await client.invoke(GetFullChannel(channel=chat_peer))).full_chat
+    elif isinstance(chat_peer, InputPeerChat):
+        full_chat = (await client.invoke(GetFullChat(chat_id=chat_peer.chat_id))).full_chat
+    if full_chat is not None and getattr(full_chat, "call", None) is not None:
+        gc = full_chat.call
+        return InputGroupCall(id=gc.id, access_hash=gc.access_hash)
+    return None
+
+
+def _to_raw_vc_entities(entities):
+    if not entities:
+        return []
+    raw_ents = []
+    for ent in entities:
+        cid = getattr(ent, "custom_emoji_id", None)
+        if cid is not None:
+            raw_ents.append(
+                raw_types.MessageEntityCustomEmoji(
+                    offset=ent.offset,
+                    length=ent.length,
+                    document_id=int(cid),
+                )
+            )
+    return raw_ents
+
+
+async def _send_vc_chat_message(client, group_call, text, raw_entities):
+    send_fn = getattr(raw_functions.phone, "SendGroupCallMessage", None)
+    if send_fn is None:
+        raise RuntimeError("Installed Kurigram version does not support SendGroupCallMessage.")
+
+    payload = raw_types.TextWithEntities(text=text, entities=raw_entities)
+    return await client.invoke(
+        send_fn(
+            call=group_call,
+            random_id=randint(100000, 999999999),
+            message=payload,
+        )
+    )
+
+
+@Client.on_message(filters.command("vcchat", prefixes=HARDCODED_PREFIXES) & filters.me & filters.group)
+async def vcchat_cmd(client, message):
+    """Send a single message into the active Voice Chat / Live Stream comment feed."""
+    text, entities = extract_payload_with_entities(message, skip_tokens=1)
+    if not text:
+        return await message.edit_text("**Usage:** `.vcchat <message>`")
+
+    group_call = await _get_active_group_call(client, message.chat.id)
+    if not group_call:
+        return await message.edit_text(styled_error("No active Voice Chat found in this group."))
+
+    try:
+        await _send_vc_chat_message(client, group_call, text, _to_raw_vc_entities(entities))
+        await message.delete()
+    except Exception as e:
+        await message.edit_text(styled_error("Failed to send VC chat message.", details=str(e)))
+
+
+@Client.on_message(filters.command(["vcspam", "vcdspam"], prefixes=HARDCODED_PREFIXES) & filters.me & filters.group)
+async def vcspam_cmd(client, message):
+    """Spam messages inside the active Voice Chat / Live Stream chat (supports Premium emojis & .stop)."""
+    cmd = message.command[0].lower()
+    parts = cmd_text(message).split(None, 3 if cmd == "vcdspam" else 2)
+
+    if cmd == "vcdspam":
+        if len(parts) < 4:
+            return await message.edit_text("**Usage:** `.vcdspam <count> <delay_sec> <message>`")
+        try:
+            count = int(parts[1])
+            delay = max(0.3, float(parts[2]))
+        except ValueError:
+            return await message.edit_text("**ERROR:** Count and delay must be valid numbers.")
+        text, entities = extract_payload_with_entities(message, skip_tokens=3)
+        if not text:
+            text = parts[3]
+    else:
+        if len(parts) < 3:
+            return await message.edit_text(
+                "**Usage:** `.vcspam <count> <message>`\n"
+                "• `.vcdspam <count> <delay_sec> <message>` (custom delay)\n"
+                "• `.stop` or `.stopall` to stop"
+            )
+        try:
+            count = int(parts[1])
+        except ValueError:
+            return await message.edit_text("**ERROR:** Count must be a number.")
+        delay = 0.5
+        text, entities = extract_payload_with_entities(message, skip_tokens=2)
+        if not text:
+            text = parts[2]
+
+    if count < 1 or count > 200:
+        return await message.edit_text("**ERROR:** Count must be between 1 and 200.")
+
+    group_call = await _get_active_group_call(client, message.chat.id)
+    if not group_call:
+        return await message.edit_text(styled_error("No active Voice Chat found in this group."))
+
+    raw_entities = _to_raw_vc_entities(entities)
+    stop_event = register_loop(client.me.id, message.chat.id, "vcspam")
+    await message.delete()
+
+    try:
+        for _ in range(count):
+            if stop_event.is_set():
+                break
+            try:
+                await _send_vc_chat_message(client, group_call, text, raw_entities)
+            except FloodWait as e:
+                await asyncio.sleep(int(e.value) + 1)
+                continue
+            except Exception as e:
+                logger.error(f"vcspam error in {message.chat.id}: {e}")
+                break
+            if not stop_event.is_set():
+                await asyncio.sleep(delay)
+    finally:
+        clear_loop(client.me.id, message.chat.id, "vcspam", stop_event)
