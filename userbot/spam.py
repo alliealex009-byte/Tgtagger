@@ -1,24 +1,24 @@
 import asyncio
 import logging
-from typing import Dict, Tuple
 
 from pyrogram import Client, filters
-from pyrogram.enums import ChatMembersFilter, UserStatus
+from pyrogram.enums import ChatMembersFilter, ParseMode, UserStatus
 from pyrogram.errors import FloodWait
-from pyrogram.errors.exceptions import PeerFlood, UserRestricted
 
 from config import *
 from tools import *
+from utils.entities_helper import (
+    clear_loop,
+    extract_payload_with_entities,
+    register_loop,
+    stop_loops_for_user,
+)
 from utils.multi_user import get_effective_delay_by_tg_id
 
 logger = logging.getLogger("spam")
 
-# Active spam stop-events per (user_id, chat_id)
-ACTIVE_SPAM_TASKS: Dict[Tuple[int, int], asyncio.Event] = {}
-
 
 def get_arg(message):
-    """Extract Text From Commands"""
     text_to_return = cmd_text(message)
     if not text_to_return:
         return None
@@ -34,6 +34,16 @@ def is_active_user(user):
     return user.status in (UserStatus.ONLINE, UserStatus.RECENTLY, UserStatus.LAST_WEEK)
 
 
+async def _send_with_entities(client, chat_id, text, entities, reply_to_message=None):
+    kwargs = {"disable_web_page_preview": True}
+    if entities:
+        kwargs["entities"] = entities
+        kwargs["parse_mode"] = ParseMode.DISABLED
+    if reply_to_message is not None:
+        return await reply_to_message.reply(text, **kwargs)
+    return await client.send_message(chat_id, text, **kwargs)
+
+
 @Client.on_message(filters.command(["spam", "statspam", "slowspam"], prefixes=HARDCODED_PREFIXES) & filters.me)
 @retry()
 async def spam(client, message):
@@ -46,7 +56,7 @@ async def spam(client, message):
             "**Usage:** `.spam <count> <text>`\n"
             "• `.slowspam <count> <text>` (2s delay)\n"
             "• `.dspam <count> <delay_sec> <text>` (custom delay)\n"
-            "• `.stopspam` (stop running spam)"
+            "• `.stop` or `.stopspam` (stop active spam)"
         )
 
     try:
@@ -57,12 +67,12 @@ async def spam(client, message):
     if amount < 1 or amount > 500:
         return await message.edit_text("**ERROR:** Count must be between 1 and 500.")
 
-    text = parts[2]
+    text, entities = extract_payload_with_entities(message, skip_tokens=2)
+    if not text:
+        text = parts[2]
     spam_type = message.command[0].lower()
-    task_key = (client.me.id, message.chat.id)
-    stop_event = asyncio.Event()
-    ACTIVE_SPAM_TASKS[task_key] = stop_event
 
+    stop_event = register_loop(client.me.id, message.chat.id, "spam")
     await message.delete()
 
     try:
@@ -70,10 +80,9 @@ async def spam(client, message):
             if stop_event.is_set():
                 break
             try:
-                if message.reply_to_message:
-                    sent = await message.reply_to_message.reply(text)
-                else:
-                    sent = await client.send_message(message.chat.id, text)
+                sent = await _send_with_entities(
+                    client, message.chat.id, text, entities, message.reply_to_message
+                )
             except FloodWait as e:
                 await asyncio.sleep(int(e.value) + 1)
                 continue
@@ -92,7 +101,7 @@ async def spam(client, message):
             elif spam_type == "slowspam":
                 await asyncio.sleep(2.0)
     finally:
-        ACTIVE_SPAM_TASKS.pop(task_key, None)
+        clear_loop(client.me.id, message.chat.id, "spam", stop_event)
 
 
 @Client.on_message(filters.command("dspam", prefixes=HARDCODED_PREFIXES) & filters.me)
@@ -102,7 +111,6 @@ async def delaySpam(client, message):
     if len(parts) < 4:
         return await message.edit_text("**Usage:** `.dspam <count> <delay_sec> <text>`")
 
-    reply_to = message.reply_to_message.id if message.reply_to_message else None
     try:
         count = int(parts[1])
     except ValueError:
@@ -113,11 +121,11 @@ async def delaySpam(client, message):
     except ValueError:
         return await message.edit_text("**ERROR:** Delay must be a number (in seconds).")
 
-    to_spam = parts[3].strip()
-    task_key = (client.me.id, message.chat.id)
-    stop_event = asyncio.Event()
-    ACTIVE_SPAM_TASKS[task_key] = stop_event
+    to_spam, entities = extract_payload_with_entities(message, skip_tokens=3)
+    if not to_spam:
+        to_spam = parts[3].strip()
 
+    stop_event = register_loop(client.me.id, message.chat.id, "dspam")
     await message.delete()
 
     try:
@@ -125,11 +133,8 @@ async def delaySpam(client, message):
             if stop_event.is_set():
                 break
             try:
-                await client.send_message(
-                    message.chat.id,
-                    to_spam,
-                    disable_web_page_preview=True,
-                    reply_to_message_id=reply_to,
+                await _send_with_entities(
+                    client, message.chat.id, to_spam, entities, message.reply_to_message
                 )
             except FloodWait as e:
                 await asyncio.sleep(int(e.value) + 1)
@@ -140,7 +145,7 @@ async def delaySpam(client, message):
             if not stop_event.is_set():
                 await asyncio.sleep(delay)
     finally:
-        ACTIVE_SPAM_TASKS.pop(task_key, None)
+        clear_loop(client.me.id, message.chat.id, "dspam", stop_event)
 
 
 @Client.on_message(filters.command("fastspam", prefixes=HARDCODED_PREFIXES) & filters.me)
@@ -161,11 +166,11 @@ async def fastspam(client, message):
     if amount < 1 or amount > 500:
         return await message.edit_text("**ERROR:** Count must be between 1 and 500.")
 
-    text = parts[2]
-    task_key = (client.me.id, message.chat.id)
-    stop_event = asyncio.Event()
-    ACTIVE_SPAM_TASKS[task_key] = stop_event
+    text, entities = extract_payload_with_entities(message, skip_tokens=2)
+    if not text:
+        text = parts[2]
 
+    stop_event = register_loop(client.me.id, message.chat.id, "fastspam")
     await message.delete()
 
     try:
@@ -173,28 +178,16 @@ async def fastspam(client, message):
             if stop_event.is_set():
                 break
             try:
-                if message.reply_to_message:
-                    await message.reply_to_message.reply(text)
-                else:
-                    await client.send_message(message.chat.id, text)
+                await _send_with_entities(
+                    client, message.chat.id, text, entities, message.reply_to_message
+                )
             except FloodWait as e:
                 await asyncio.sleep(int(e.value) + 1)
             except Exception as e:
                 logger.error(f"fastspam error: {e}")
                 break
     finally:
-        ACTIVE_SPAM_TASKS.pop(task_key, None)
-
-
-@Client.on_message(filters.command(["stopspam", "cancelspam"], prefixes=HARDCODED_PREFIXES) & filters.me)
-async def stop_spam_cmd(client, message):
-    task_key = (client.me.id, message.chat.id)
-    ev = ACTIVE_SPAM_TASKS.get(task_key)
-    if ev:
-        ev.set()
-        await message.edit_text("🛑 **Stopped active spam in this chat.**")
-    else:
-        await message.edit_text("ℹ️ **No active spam running in this chat.**")
+        clear_loop(client.me.id, message.chat.id, "fastspam", stop_event)
 
 
 @Client.on_message(filters.command(["tagall", "tagadmins", "tagactive", "tagactiveonly", "tagevery"], prefixes=HARDCODED_PREFIXES) & filters.me)
@@ -274,20 +267,28 @@ async def mentionall(client, message):
             spam_chats.remove(chat_id)
 
 
-@Client.on_message(filters.command(["cancel", "stoptag"], prefixes=HARDCODED_PREFIXES) & filters.me)
-@retry()
-async def cancel_spam(client, message):
-    stopped_any = False
-    ev = ACTIVE_SPAM_TASKS.get((client.me.id, message.chat.id))
-    if ev:
-        ev.set()
-        stopped_any = True
-    if message.chat.id in spam_chats:
+@Client.on_message(
+    filters.command(["stop", "stopspam", "cancelspam", "stopall", "cancel", "stoptag"], prefixes=HARDCODED_PREFIXES)
+    & filters.me
+)
+async def universal_stop_cmd(client, message):
+    cmd = message.command[0].lower()
+    chat_scope = None if cmd == "stopall" else message.chat.id
+    stopped_count = stop_loops_for_user(client.me.id, chat_id=chat_scope)
+
+    if cmd == "stopall":
+        if spam_chats:
+            stopped_count += len(spam_chats)
+            spam_chats.clear()
+    elif message.chat.id in spam_chats:
         try:
             spam_chats.remove(message.chat.id)
-            stopped_any = True
+            stopped_count += 1
         except Exception:
             pass
-    if stopped_any:
-        return await message.edit("**🛑 Stopped active TagAll / Spam.**")
-    return await message.edit("**Looks like there is no active tagall or spam here.**")
+
+    if stopped_count > 0:
+        scope_txt = "all chats" if cmd == "stopall" else "this chat"
+        await message.edit_text(f"🛑 **Stopped {stopped_count} active task(s) in {scope_txt}.**")
+    else:
+        await message.edit_text("ℹ️ **No active spam, DM spam, or tagall running.**")
